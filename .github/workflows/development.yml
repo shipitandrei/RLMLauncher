@@ -38,6 +38,42 @@ jobs:
           token: ${{ secrets.HORIZON_REPO_TOKEN }}
           path: HorizonPE-iOS
 
+      - name: Set up Java for Horizon's pinned game-data preparation
+        if: matrix.platform_name == 'ios'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Cache Mojang files used to prepare Horizon's iOS tables
+        if: matrix.platform_name == 'ios'
+        uses: actions/cache@v4
+        with:
+          path: |
+            HorizonPE-iOS/.local/ios-cache/minecraft
+            HorizonPE-iOS/.local/ios/assets
+          key: horizon-ios-assets-${{ hashFiles('HorizonPE-iOS/research-lock.json', 'HorizonPE-iOS/Cargo.lock', 'HorizonPE-iOS/crates/horizon-prepare/**', 'HorizonPE-iOS/crates/horizon-ios-prepare/**', 'HorizonPE-iOS/tools/ios_prepare.py', 'HorizonPE-iOS/packaging/lowbudget/**', 'HorizonPE-iOS/packaging/shaderpacks/starling-visuals/**') }}
+
+      - name: Prepare Horizon's game tables and bundled assets
+        if: matrix.platform_name == 'ios'
+        working-directory: HorizonPE-iOS
+        run: |
+          set -euo pipefail
+          hdiutil create -size 16g -fs 'Case-sensitive APFS' -volname RLMLPrep -type SPARSE \
+            "$RUNNER_TEMP/rlml-prep.sparseimage" > /dev/null
+          hdiutil attach "$RUNNER_TEMP/rlml-prep.sparseimage" > /dev/null
+          if ! test -s .local/ios/assets/engine-data.zip || \
+             ! test -s .local/ios/assets/lowbudget.zip || \
+             ! test -s .local/ios/assets/StarlingVisuals.zip; then
+            python3 tools/ios_prepare.py --java-home "$JAVA_HOME" \
+              --minecraft .local/ios-cache/minecraft --work /Volumes/RLMLPrep/work
+          else
+            echo 'Using verified, source-keyed cached Horizon iOS assets.'
+          fi
+          for asset in engine-data.zip lowbudget.zip StarlingVisuals.zip; do
+            test -s ".local/ios/assets/$asset" || { echo "Missing prepared asset: $asset"; exit 1; }
+          done
+
       - name: Get gl4es latest commit hash
         id: gl4es-sha
         run: echo "::set-output name=sha::$(echo $(git ls-remote https://github.com/PojavLauncherTeam/gl4es-114-extra refs/heads/master | grep -io '^\S*'))"

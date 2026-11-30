@@ -298,6 +298,13 @@ assets:
 
 payload: native dep_mg assets
 	echo '[RLMLauncher v$(VERSION)] payload - start'
+	if [ '$(PLATFORM)' = '2' ]; then \
+		for asset in engine-data.zip lowbudget.zip StarlingVisuals.zip; do \
+			test -s "$(HORIZON_DIR)/.local/ios/assets/$$asset" || { echo "Missing required Horizon asset: $(HORIZON_DIR)/.local/ios/assets/$$asset (run tools/ios_prepare.py first)" >&2; exit 1; }; \
+		done; \
+		mkdir -p $(WORKINGDIR)/RLMLauncher.app/assets; \
+		cp -R $(HORIZON_DIR)/.local/ios/assets/* $(WORKINGDIR)/RLMLauncher.app/assets/; \
+	fi
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/RLMLauncher.app/libs)
 	cp -R $(SOURCEDIR)/Natives/resources/en.lproj/LaunchScreen.storyboardc $(WORKINGDIR)/RLMLauncher.app/Base.lproj/ || exit 1
 	cp -R $(SOURCEDIR)/Natives/resources/* $(WORKINGDIR)/RLMLauncher.app/ || exit 1

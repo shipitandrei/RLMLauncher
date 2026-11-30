@@ -84,6 +84,10 @@
 - (void)rlmlControlTouchDown:(id)sender {
     (void)sender;
     if (!RLMLauncher_horizonControlsActive()) return;
+    if ([self rlmlKeycode] == SPECIALBTN_TOGGLECTRL) {
+        RLMLauncher_toggleControls();
+        return;
+    }
     int button = [self rlmlHorizonButton];
     if (button >= 0 && ![self.properties[@"isToggle"] boolValue]) {
         horizon_control_button((uint32_t)button, true);

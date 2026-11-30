@@ -11,6 +11,7 @@ void launchInitialViewController(UIWindow *window);
 void RLMLauncher_returnToLauncher(void);
 void RLMLauncher_showRestartNotice(void);
 void RLMLauncher_attachControls(void);
+void RLMLauncher_toggleControls(void);
 bool RLMLauncher_horizonControlsActive(void);
 
 // Native Horizon input API: typed controls, never synthesized keyboard events.
