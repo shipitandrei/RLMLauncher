@@ -27,6 +27,9 @@ jobs:
       - name: Checkout repository submodules
         run: git submodule update --init --recursive
 
+      - name: Install build dependencies
+        run: brew install make cmake ldid
+
       - name: Checkout Horizon engine source
         uses: actions/checkout@v4
         with:
