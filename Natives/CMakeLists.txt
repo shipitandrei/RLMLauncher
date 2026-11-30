@@ -156,6 +156,7 @@ target_link_libraries(RLMLauncher
 # launcher-only and non-iOS builds remain linkable.
 if(DEFINED HORIZON_STATIC_LIB AND EXISTS "${HORIZON_STATIC_LIB}")
   target_link_libraries(RLMLauncher
+    PUBLIC
     "-Wl,-force_load,${HORIZON_STATIC_LIB}"
     "-framework AVFAudio"
     "-framework AudioToolbox"
