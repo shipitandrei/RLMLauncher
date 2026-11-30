@@ -99,6 +99,7 @@ add_executable(RLMLauncher
 
 
   AccountListViewController.m
+  AccountListViewController+Ely.m
   AppDelegate.m
   CustomControlsViewController.m
   CustomControlsViewController+UndoManager.m

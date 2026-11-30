@@ -29,11 +29,13 @@ static BaseAuthenticator *current = nil;
         return nil;
     }
 
+    if ([authData[@"horizonProvider"] isEqualToString:@"ely"]) {
+        return [[HorizonElyAuthenticator alloc] initWithData:authData];
+    }
     if ([authData[@"expiresAt"] longValue] == 0) {
         return [[LocalAuthenticator alloc] initWithData:authData];
-    } else { 
-        return [[MicrosoftAuthenticator alloc] initWithData:authData];
     }
+    return [[MicrosoftAuthenticator alloc] initWithData:authData];
 }
 
 - (id)initWithData:(NSMutableDictionary *)data {
@@ -59,7 +61,8 @@ static BaseAuthenticator *current = nil;
 
     [self.authData removeObjectForKey:@"input"];
 
-    NSString *newPath = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), self.authData[@"username"]];
+    NSString *fileKey = self.authData[@"horizonAccountKey"] ?: self.authData[@"username"];
+    NSString *newPath = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), fileKey];
     if (self.authData[@"oldusername"] != nil && ![self.authData[@"username"] isEqualToString:self.authData[@"oldusername"]]) {
         NSString *oldPath = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), self.authData[@"oldusername"]];
         [NSFileManager.defaultManager moveItemAtPath:oldPath toPath:newPath error:&error];
@@ -74,6 +77,24 @@ static BaseAuthenticator *current = nil;
         showDialog(@"Error while saving file", error.localizedDescription);
     }
     return error == nil;
+}
+
+@end
+
+@implementation HorizonElyAuthenticator
+
+- (void)loginWithCallback:(Callback)callback {
+    callback(@"Use the Ely.by sign-in action in the account picker.", NO);
+}
+
+- (void)refreshTokenWithCallback:(Callback)callback {
+    const char *key = [self.authData[@"horizonAccountKey"] UTF8String];
+    if (key == NULL || !horizon_account_select(key)) {
+        callback(@"Could not select the saved Ely.by account.", NO);
+        return;
+    }
+    // Horizon renews and installs the provider session before the next game start.
+    callback(nil, YES);
 }
 
 @end

@@ -7,11 +7,15 @@
 #import "UIImageView+AFNetworking.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import <string.h>
 
 @interface AccountListViewController()<ASWebAuthenticationPresentationContextProviding>
+- (void)actionLoginEly:(UIView *)sender;
 
 @property(nonatomic, strong) NSMutableArray *accountList;
 @property(nonatomic) ASWebAuthenticationSession *authVC;
+@property(nonatomic, strong) NSTimer *elyPollTimer;
+@property(nonatomic, weak) UITableViewCell *elySigningCell;
 
 @end
 
@@ -39,6 +43,15 @@
         }
     }
 
+    NSDictionary *snapshot = [self horizonAccountSnapshot];
+    NSMutableSet *existingKeys = [NSMutableSet set];
+    for (NSDictionary *entry in self.accountList) if (entry[@"horizonAccountKey"]) [existingKeys addObject:entry[@"horizonAccountKey"]];
+    for (NSDictionary *account in snapshot[@"accounts"]) {
+        if (![account[@"provider"] isEqualToString:@"ely"] || [existingKeys containsObject:account[@"key"]]) continue;
+        NSMutableDictionary *metadata = [self metadataForHorizonAccount:account];
+        [self.accountList addObject:metadata];
+        [self persistHorizonMetadata:metadata];
+    }
     [self.tableView setSeparatorStyle:UITableViewCellSeparatorStyleSingleLine];
 }
 
@@ -64,7 +77,9 @@
     NSDictionary *selected = self.accountList[indexPath.row];
     // By default, display the saved username
     cell.textLabel.text = selected[@"username"];
-    if ([selected[@"username"] hasPrefix:@"Demo."]) {
+    if ([selected[@"horizonProvider"] isEqualToString:@"ely"]) {
+        cell.detailTextLabel.text = @"Ely.by";
+    } else if ([selected[@"username"] hasPrefix:@"Demo."]) {
         // Remove the prefix "Demo."
         cell.textLabel.text = [selected[@"username"] substringFromIndex:5];
         cell.detailTextLabel.text = localize(@"login.option.demo", nil);
@@ -90,6 +105,19 @@
         return;
     }
 
+    NSDictionary *selectedAccount = self.accountList[indexPath.row];
+    if ([selectedAccount[@"horizonProvider"] isEqualToString:@"ely"]) {
+        self.elySigningCell = cell;
+        self.modalInPresentation = YES;
+        self.tableView.userInteractionEnabled = NO;
+        [self addActivityIndicatorTo:cell];
+        if (!horizon_account_select([selectedAccount[@"horizonAccountKey"] UTF8String])) {
+            [self finishHorizonAccountWaitWithError:@"Could not select the Ely.by account."];
+            return;
+        }
+        [self beginHorizonAccountPolling];
+        return;
+    }
     self.modalInPresentation = YES;
     self.tableView.userInteractionEnabled = NO;
     [self addActivityIndicatorTo:cell];
@@ -106,13 +134,13 @@
     if (editingStyle == UITableViewCellEditingStyleDelete) {
         // TODO: invalidate token
 
-        NSString *str = self.accountList[indexPath.row][@"username"];
+        NSDictionary *entry = self.accountList[indexPath.row];
+        NSString *str = entry[@"horizonAccountKey"] ?: entry[@"username"];
         NSFileManager *fm = [NSFileManager defaultManager];
         NSString *path = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), str];
-        if (self.whenDelete != nil) {
-            self.whenDelete(str);
-        }
-        NSString *xuid = self.accountList[indexPath.row][@"xuid"];
+        if ([entry[@"horizonProvider"] isEqualToString:@"ely"]) horizon_account_remove([str UTF8String]);
+        if (self.whenDelete != nil) self.whenDelete(str);
+        NSString *xuid = entry[@"xuid"];
         if (xuid) {
             [MicrosoftAuthenticator clearTokenDataOfProfile:xuid];
         }
@@ -146,6 +174,8 @@
         [self actionLoginMicrosoft:sender];
     }];
     [picker addAction:actionMicrosoft];
+    UIAlertAction *actionEly = [UIAlertAction actionWithTitle:@"Ely.by" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) { [self actionLoginEly:sender]; }];
+    [picker addAction:actionEly];
     UIAlertAction *actionLocal = [UIAlertAction actionWithTitle:localize(@"login.option.local", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
         [self actionLoginLocal:sender];
     }];
@@ -157,6 +187,72 @@
     picker.popoverPresentationController.sourceRect = sender.bounds;
 
     [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (NSDictionary *)horizonAccountSnapshot {
+    char *raw = horizon_account_state_json();
+    if (raw == NULL) return @{};
+    NSData *data = [NSData dataWithBytes:raw length:strlen(raw)];
+    horizon_account_string_free(raw);
+    id value = [NSJSONSerialization JSONObjectWithData:data options:kNilOptions error:nil];
+    return [value isKindOfClass:NSDictionary.class] ? value : @{};
+}
+
+- (NSMutableDictionary *)metadataForHorizonAccount:(NSDictionary *)account {
+    NSString *uuid = account[@"uuid"] ?: @"";
+    NSString *formattedUUID = uuid;
+    if (uuid.length == 32) formattedUUID = [NSString stringWithFormat:@"%@-%@-%@-%@-%@",
+        [uuid substringWithRange:NSMakeRange(0, 8)], [uuid substringWithRange:NSMakeRange(8, 4)],
+        [uuid substringWithRange:NSMakeRange(12, 4)], [uuid substringWithRange:NSMakeRange(16, 4)],
+        [uuid substringWithRange:NSMakeRange(20, 12)]];
+    NSString *key = account[@"key"] ?: [@"ely" stringByAppendingString:uuid];
+    return [@{@"horizonProvider": @"ely", @"horizonAccountKey": key,
+        @"username": account[@"name"] ?: @"", @"profileId": formattedUUID,
+        @"profilePicURL": [NSString stringWithFormat:@"https://mc-heads.net/head/%@/120", formattedUUID],
+        @"expiresAt": @1} mutableCopy];
+}
+
+- (void)persistHorizonMetadata:(NSMutableDictionary *)metadata {
+    NSString *key = metadata[@"horizonAccountKey"];
+    NSString *directory = [NSString stringWithFormat:@"%s/accounts", getenv("AME_HOME")];
+    [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *path = [directory stringByAppendingPathComponent:[key stringByAppendingString:@".json"]];
+    NSError *error = saveJSONToFile(metadata, path);
+    if (error != nil) NSLog(@"[Ely.by] Could not save account metadata: %@", error.localizedDescription);
+}
+
+- (void)beginHorizonAccountPolling {
+    [self.elyPollTimer invalidate];
+    self.elyPollTimer = [NSTimer scheduledTimerWithTimeInterval:0.35 target:self selector:@selector(pollHorizonAccountState) userInfo:nil repeats:YES];
+    [self pollHorizonAccountState];
+}
+
+- (void)pollHorizonAccountState {
+    NSDictionary *snapshot = [self horizonAccountSnapshot];
+    NSString *state = snapshot[@"state"];
+    if ([state isEqualToString:@"signed_in"]) {
+        NSDictionary *account = snapshot[@"active"];
+        if (![account isKindOfClass:NSDictionary.class] || ![account[@"provider"] isEqualToString:@"ely"]) return;
+        [self.elyPollTimer invalidate]; self.elyPollTimer = nil;
+        NSMutableDictionary *metadata = [self metadataForHorizonAccount:account];
+        [self persistHorizonMetadata:metadata];
+        BaseAuthenticator.current = [[HorizonElyAuthenticator alloc] initWithData:metadata];
+        if (self.whenItemSelected != nil) [self callbackMicrosoftAuth:nil success:YES forCell:self.elySigningCell];
+        else {
+            self.modalInPresentation = NO; self.tableView.userInteractionEnabled = YES;
+            [self removeActivityIndicatorFrom:self.elySigningCell]; [self.tableView reloadData];
+        }
+        self.elySigningCell = nil;
+        return;
+    }
+    if ([state isEqualToString:@"failed"]) [self finishHorizonAccountWaitWithError:snapshot[@"message"] ?: @"Ely.by sign-in failed."];
+}
+
+- (void)finishHorizonAccountWaitWithError:(NSString *)message {
+    [self.elyPollTimer invalidate]; self.elyPollTimer = nil;
+    self.modalInPresentation = NO; self.tableView.userInteractionEnabled = YES;
+    [self removeActivityIndicatorFrom:self.elySigningCell]; self.elySigningCell = nil;
+    showDialog(localize(@"Error", nil), message);
 }
 
 - (void)actionLoginLocal:(UIView *)sender {

@@ -223,7 +223,8 @@
         }
     };
     vc.whenItemSelected = ^void() {
-        setPrefObject(@"internal.selected_account", BaseAuthenticator.current.authData[@"username"]);
+        NSDictionary *account = BaseAuthenticator.current.authData;
+        setPrefObject(@"internal.selected_account", account[@"horizonAccountKey"] ?: account[@"username"]);
         [self updateAccountInfo];
         if (sender != self.accountButton) {
             // Called from the play button, so call back to continue
@@ -272,6 +273,8 @@
         subtitle = localize(@"login.option.demo", nil);
         setenv("DEMO_LOCK", "1", 1);
         setenv("GAME_DIR", [NSString stringWithFormat:@"%s/.demo", getenv("AME_HOME")].UTF8String, 1);
+    } else if ([selected[@"horizonProvider"] isEqualToString:@"ely"]) {
+        subtitle = @"Ely.by";
     } else if (selected[@"xboxGamertag"] == nil) {
         subtitle = localize(@"login.option.local", nil);
     } else {
