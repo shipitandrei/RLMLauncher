@@ -10,6 +10,10 @@ typedef uint16_t jchar;
 
 // Shared native state used by the crash logger and iOS 26 dyld hook.
 extern BOOL canAppendToLog;
+// Amethyst control-layout state retained by the UIKit host. Horizon does not use
+// the legacy GLFW mouse-grab mode, so isGrabbing remains false unless reintroduced.
+extern BOOL isControlModifiable;
+extern BOOL isGrabbing;
 extern dispatch_group_t fatalExitGroup;
 extern uint64_t hwRedirectOrig[6];
 extern uint64_t hwRedirectTarget[6];

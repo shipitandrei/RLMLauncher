@@ -8,6 +8,10 @@
 
 #include "utils.h"
 
+// Shared state for Amethyst touch-control layout and legacy pointer-mode checks.
+BOOL isControlModifiable = NO;
+BOOL isGrabbing = NO;
+
 CFTypeRef SecTaskCopyValueForEntitlement(void* task, NSString* entitlement, CFErrorRef  _Nullable *error);
 void* SecTaskCreateFromSelf(CFAllocatorRef allocator);
 
