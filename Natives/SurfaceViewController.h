@@ -5,8 +5,8 @@
 #import "GameSurfaceView.h"
 #import "PLLogOutputView.h"
 
-BOOL canAppendToLog;
-dispatch_group_t fatalExitGroup;
+extern BOOL canAppendToLog;
+extern dispatch_group_t fatalExitGroup;
 
 CGRect virtualMouseFrame;
 CGPoint lastVirtualMousePoint;

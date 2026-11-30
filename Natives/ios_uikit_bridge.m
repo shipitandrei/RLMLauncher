@@ -2,6 +2,7 @@
 #import "SceneDelegate.h"
 #import "LauncherSplitViewController.h"
 #import "LauncherPreferences.h"
+#import "UIKit+hook.h"
 #import "customcontrols/ControlLayout.h"
 #import "customcontrols/ControlButton.h"
 #import "ios_uikit_bridge.h"

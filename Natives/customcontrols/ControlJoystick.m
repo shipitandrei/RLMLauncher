@@ -1,6 +1,5 @@
 #import "ControlJoystick.h"
 #import "CustomControlsUtils.h"
-#import "../input/ControllerInput.h"
 #import "../UIKit+hook.h"
 #import "../ios_uikit_bridge.h"
 #import "../utils.h"
@@ -15,9 +14,6 @@
 #define DIRECTION_SOUTH_WEST 5
 //#define DIRECTION_SOUTH 6
 #define DIRECTION_SOUTH_EAST 7
-
-extern CGFloat lastXValue; // lastHorizontalValue
-extern CGFloat lastYValue; // lastVerticalValue
 
 // From CustomControlsUtils
 NSMutableDictionary* createButton(NSString* name, int* keycodes, NSString* dynamicX, NSString* dynamicY, CGFloat width, CGFloat height);
@@ -100,7 +96,6 @@ NSMutableDictionary* createButton(NSString* name, int* keycodes, NSString* dynam
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
     if (isControlModifiable) return;
 
-    lastXValue = lastYValue = 0;
     if (isGrabbing && self.fwdLockView && CGRectContainsPoint(self.fwdLockView.frame, [touches.anyObject locationInView:self])) {
         self.fwdLockView.center = self.thumb.center;
     } else {
