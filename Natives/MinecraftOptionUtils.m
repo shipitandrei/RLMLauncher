@@ -1,5 +1,6 @@
 #import "MinecraftOptionUtils.h"
-#import "environ.h"
+#import <UIKit/UIKit.h>
+#import <math.h>
 
 @interface MinecraftOptionUtils ()
 @property(nonatomic) NSMutableArray<NSString *> *lineList;
@@ -8,7 +9,14 @@
 @implementation MinecraftOptionUtils
 
 + (void)setupOptionsAtGameDir:(NSString *)gameDir {
-    NSAssert(windowWidth > 0 && windowHeight > 0, @"called before setting windowWidth/windowHeight?");
+    // Horizon owns the game window, so the legacy GLFW globals from environ.h
+    // are not available. Derive the initial drawable dimensions from UIKit.
+    UIScreen *screen = UIScreen.mainScreen;
+    CGFloat scale = screen.nativeScale > 0 ? screen.nativeScale : screen.scale;
+    CGSize drawableSize = CGSizeMake(screen.bounds.size.width * scale,
+                                     screen.bounds.size.height * scale);
+    NSInteger windowWidth = MAX((NSInteger)llround(drawableSize.width), 1);
+    NSInteger windowHeight = MAX((NSInteger)llround(drawableSize.height), 1);
     MinecraftOptionUtils *options = [MinecraftOptionUtils sharedInstance];
     options.optionsPath = [gameDir stringByAppendingPathComponent:@"options.txt"];
     // initial gui scale, also implicitly calls load
@@ -114,12 +122,16 @@
 
 - (void)updateMCGuiScale {
     [self load];
-    guiScale = [self getValueForKey:@"guiScale"].intValue;
-    //guiScale = (str == null ? 0 :Integer.parseInt(str));
-
-    int scale = MAX(MIN(windowWidth / 320, windowHeight / 240), 1);
-    if(scale < guiScale || guiScale == 0){
-        guiScale = scale;
+    guiScale = [self getValueForKey:@"guiScale"].integerValue;
+    // Derive a safe default from the current UIKit display dimensions.
+    CGSize size = UIScreen.mainScreen.bounds.size;
+    CGFloat displayScale = UIScreen.mainScreen.nativeScale > 0
+        ? UIScreen.mainScreen.nativeScale : UIScreen.mainScreen.scale;
+    NSInteger windowWidth = MAX((NSInteger)llround(size.width * displayScale), 1);
+    NSInteger windowHeight = MAX((NSInteger)llround(size.height * displayScale), 1);
+    NSInteger maximumScale = MAX(MIN(windowWidth / 320, windowHeight / 240), 1);
+    if (maximumScale < guiScale || guiScale == 0) {
+        guiScale = maximumScale;
     }
 }
 

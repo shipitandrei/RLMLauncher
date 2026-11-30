@@ -10,6 +10,8 @@ typedef uint16_t jchar;
 
 // Shared native state used by the crash logger and iOS 26 dyld hook.
 extern BOOL canAppendToLog;
+// Shared GUI scale retained by the Amethyst options bridge.
+extern int guiScale;
 // Amethyst control-layout state retained by the UIKit host. Horizon does not use
 // the legacy GLFW mouse-grab mode, so isGrabbing remains false unless reintroduced.
 extern BOOL isControlModifiable;

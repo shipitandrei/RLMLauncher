@@ -10,6 +10,7 @@
 
 // Shared state retained by the Amethyst UIKit host.
 BOOL canAppendToLog = NO;
+int guiScale = 0;
 BOOL debugLogEnabled = NO;
 BOOL isJailbroken = NO;
 dispatch_group_t fatalExitGroup = nil;
