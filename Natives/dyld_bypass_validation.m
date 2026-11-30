@@ -13,6 +13,7 @@
 #include <mach-o/dyld_images.h>
 #include <sys/syscall.h>
 #include <libkern/OSCacheControl.h>
+#include <mach/mach.h>
 
 #include "utils.h"
 
@@ -26,6 +27,9 @@ char fcntlSig[] = {0x90, 0x0B, 0x80, 0xD2, 0x01, 0x10, 0x00, 0xD4};
 char syscallSig[] = {0x01, 0x10, 0x00, 0xD4};
 int (*orig_fcntl)(int fildes, int cmd, void *param) = 0;
 bool (*redirectFunction)(char *name, void *patchAddr, void *target) = NULL;
+
+uint64_t hwRedirectOrig[6] = {0};
+uint64_t hwRedirectTarget[6] = {0};
 
 extern void* __mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset);
 extern int __fcntl(int fildes, int cmd, void* param);

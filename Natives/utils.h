@@ -3,6 +3,16 @@
 #import <UIKit/UIKit.h>
 
 #include <stdbool.h>
+#include <stdint.h>
+
+// UTF-16 code unit retained by the UIKit text-input bridge.
+typedef uint16_t jchar;
+
+// Shared native state used by the crash logger and iOS 26 dyld hook.
+extern BOOL canAppendToLog;
+extern dispatch_group_t fatalExitGroup;
+extern uint64_t hwRedirectOrig[6];
+extern uint64_t hwRedirectTarget[6];
 
 // Remove date + time from NSLog, unneeded
 #define NSLog(args...) customNSLog(__FILE__,__LINE__,__PRETTY_FUNCTION__,args);
