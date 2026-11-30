@@ -16,6 +16,7 @@
 @property(nonatomic) ASWebAuthenticationSession *authVC;
 @property(nonatomic, strong) NSTimer *elyPollTimer;
 @property(nonatomic, weak) UITableViewCell *elySigningCell;
+@property(nonatomic, copy) NSString *horizonExpectedOfflineName;
 
 @end
 
@@ -113,6 +114,20 @@
         [self addActivityIndicatorTo:cell];
         if (!horizon_account_select([selectedAccount[@"horizonAccountKey"] UTF8String])) {
             [self finishHorizonAccountWaitWithError:@"Could not select the Ely.by account."];
+            return;
+        }
+        [self beginHorizonAccountPolling];
+        return;
+    }
+    if (selectedAccount[@"xboxGamertag"] == nil) {
+        NSString *offlineName = selectedAccount[@"username"] ?: @"";
+        self.elySigningCell = cell;
+        self.horizonExpectedOfflineName = offlineName;
+        self.modalInPresentation = YES;
+        self.tableView.userInteractionEnabled = NO;
+        [self addActivityIndicatorTo:cell];
+        if (!horizon_account_add_offline(offlineName.UTF8String)) {
+            [self finishHorizonAccountWaitWithError:@"Could not select the offline profile in Horizon."];
             return;
         }
         [self beginHorizonAccountPolling];
@@ -245,13 +260,26 @@
         self.elySigningCell = nil;
         return;
     }
-    if ([state isEqualToString:@"failed"]) [self finishHorizonAccountWaitWithError:snapshot[@"message"] ?: @"Ely.by sign-in failed."];
+    if ([state isEqualToString:@"offline_profile"] && self.horizonExpectedOfflineName != nil && [snapshot[@"message"] isEqualToString:self.horizonExpectedOfflineName]) {
+        [self.elyPollTimer invalidate]; self.elyPollTimer = nil;
+        BaseAuthenticator.current = [BaseAuthenticator loadSavedName:self.horizonExpectedOfflineName];
+        self.horizonExpectedOfflineName = nil;
+        if (self.whenItemSelected != nil) [self callbackMicrosoftAuth:nil success:YES forCell:self.elySigningCell];
+        else {
+            self.modalInPresentation = NO; self.tableView.userInteractionEnabled = YES;
+            [self removeActivityIndicatorFrom:self.elySigningCell]; [self.tableView reloadData];
+        }
+        self.elySigningCell = nil;
+        return;
+    }
+    if ([state isEqualToString:@"failed"]) [self finishHorizonAccountWaitWithError:snapshot[@"message"] ?: @"Account selection failed."];
 }
 
 - (void)finishHorizonAccountWaitWithError:(NSString *)message {
     [self.elyPollTimer invalidate]; self.elyPollTimer = nil;
     self.modalInPresentation = NO; self.tableView.userInteractionEnabled = YES;
     [self removeActivityIndicatorFrom:self.elySigningCell]; self.elySigningCell = nil;
+    self.horizonExpectedOfflineName = nil;
     showDialog(localize(@"Error", nil), message);
 }
 
