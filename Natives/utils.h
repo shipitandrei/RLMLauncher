@@ -62,7 +62,7 @@ extern uint64_t hwRedirectTarget[6];
 #define SPECIALBTN_MENU -9
 
 #define NSDebugLog(...) if (debugLogEnabled) { NSLog(__VA_ARGS__); }
-BOOL debugLogEnabled, isJailbroken;
+extern BOOL debugLogEnabled, isJailbroken;
 
 //__weak UIViewController *viewController;
 
