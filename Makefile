@@ -304,8 +304,6 @@ payload: native dep_mg assets
 	cp $(WORKINGDIR)/*.dylib $(WORKINGDIR)/RLMLauncher.app/Frameworks/ || exit 1
 	$(call METHOD_DIRCHECK,$(OUTPUTDIR)/Payload)
 	cp -R $(WORKINGDIR)/RLMLauncher.app $(OUTPUTDIR)/Payload
-	if [ '$(SLIMMED_ONLY)' != '1' ]; then \
-	fi
 	ldid -S $(OUTPUTDIR)/Payload/RLMLauncher.app; \
 	if [ '$(TROLLSTORE_JIT_ENT)' == '1' ]; then \
 		ldid -S$(SOURCEDIR)/entitlements.trollstore.xml $(OUTPUTDIR)/Payload/RLMLauncher.app/RLMLauncher; \
