@@ -1,0 +1,3 @@
+/* Localized versions of Info.plist keys */
+"RLMLauncher uses the local network to find and communicate with AltServer and LAN servers." = "RLMLauncher uses the local network to find and communicate with AltServer and LAN servers.";
+"RLMLauncher uses the microphone to enable support for voice chat mods." = "RLMLauncher uses the microphone to enable support for voice chat mods.";
