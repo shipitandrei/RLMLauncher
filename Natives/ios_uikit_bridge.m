@@ -33,6 +33,11 @@ void showDialog(NSString *title, NSString *message) {
     });
 }
 
+// Legacy GLFW pause hook: Horizon handles scene backgrounding through the winit delegate, and
+// the old mouse-grab state is never set, so there is nothing left for this to do.
+void CallbackBridge_pauseGameIfNeed(void) {
+}
+
 void UIKit_launchMinecraftSurfaceVC(UIWindow *window, NSDictionary *metadata) {
     (void)window;
     (void)metadata;

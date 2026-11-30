@@ -4,7 +4,18 @@
 #import "UIKit+hook.h"
 #import "utils.h"
 
+#include <dlfcn.h>
+
 __weak UIWindow *mainWindow, *externalWindow;
+
+BOOL RLMLiquidGlassEnabled(void) {
+    static BOOL (*enabled)(void) = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        enabled = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "_UISolariumEnabled");
+    });
+    return enabled != nil && enabled();
+}
 
 void swizzle(Class class, SEL originalAction, SEL swizzledAction) {
     method_exchangeImplementations(class_getInstanceMethod(class, originalAction), class_getInstanceMethod(class, swizzledAction));

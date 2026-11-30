@@ -19,8 +19,9 @@ extern NSNotificationName UIPresentationControllerPresentationTransitionWillBegi
 - (UIView *)buttonGlassView;
 @end
 
-// private functions
-extern BOOL _UISolariumEnabled(void) __attribute__((weak_import));
+// Private functions: resolve the iOS 26 Liquid Glass switch at runtime, since SDKs that predate
+// it do not export the symbol and a direct reference fails to link there.
+BOOL RLMLiquidGlassEnabled(void);
 
 @interface UIBarButtonItem(private)
 - (UIView *)view;
