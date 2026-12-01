@@ -1,46 +1,27 @@
 #import "AppDelegate.h"
 #import "SceneDelegate.h"
 #import "LauncherSplitViewController.h"
-#import "LauncherPreferencesViewController.h"
-#import "LauncherPreferences.h"
 #import "UIKit+hook.h"
-#import "customcontrols/ControlLayout.h"
-#import "customcontrols/ControlButton.h"
-#import "glfw_keycodes.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "SurfaceViewController.h"
+#import <objc/message.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <stdio.h>
+#import <errno.h>
 
 extern void horizon_launch_game(void) __attribute__((weak_import));
 
-static ControlLayout *rlmlHorizonControls;
+static __weak SurfaceViewController *rlmlGameplayHost;
 static BOOL rlmlHorizonControlsActive = NO;
-static BOOL rlmlHorizonControlsHidden = NO;
-static id rlmlSettingsGestureTarget;
-static UIScreenEdgePanGestureRecognizer *rlmlSettingsEdgeGesture;
 
 bool RLMLauncher_horizonControlsActive(void) {
     return rlmlHorizonControlsActive;
 }
 
-// Amethyst's Hide GUI control must operate on the overlay actually attached to Horizon's
-// Winit view, not the legacy SurfaceViewController's separate ControlLayout.
-void RLMLauncher_toggleControls(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (!rlmlHorizonControlsActive || !rlmlHorizonControls) return;
-        rlmlHorizonControlsHidden = !rlmlHorizonControlsHidden;
-        for (UIView *view in rlmlHorizonControls.subviews) {
-            if (![view isKindOfClass:ControlButton.class]) continue;
-            ControlButton *button = (ControlButton *)view;
-            NSArray *keys = button.properties[@"keycodes"];
-            int keycode = keys.count ? [keys[0] intValue] : 0;
-            // Keep the Hide GUI control available so the overlay can be restored.
-            if (keycode == SPECIALBTN_TOGGLECTRL) {
-                button.hidden = NO;
-            } else {
-                button.hidden = rlmlHorizonControlsHidden || !button.displayInGame;
-            }
-        }
-    });
+bool RLMLauncher_isGameplayWindowFocused(void) {
+    return UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+        UIWindow.mainWindow.isKeyWindow;
 }
 
 void internal_showDialog(NSString *title, NSString *message) {
@@ -65,8 +46,14 @@ void CallbackBridge_pauseGameIfNeed(void) {
 }
 
 void UIKit_launchMinecraftSurfaceVC(UIWindow *window, NSDictionary *metadata) {
-    (void)window;
-    (void)metadata;
+    if (!window) window = UIWindow.mainWindow;
+    if (!window) return;
+    NSMutableDictionary *hostMetadata = [metadata mutableCopy] ?: [NSMutableDictionary dictionary];
+    hostMetadata[@"engine"] = @"horizon";
+    SurfaceViewController *host = [[SurfaceViewController alloc] initWithMetadata:hostMetadata];
+    rlmlGameplayHost = host;
+    window.rootViewController = host;
+    [window makeKeyAndVisible];
     if (horizon_launch_game) {
         horizon_launch_game();
     } else {
@@ -91,87 +78,169 @@ void launchInitialViewController(UIWindow *window) {
 }
 
 
-// Install Amethyst's configured touch controls over Horizon's Winit view after the engine
-// creates its gameplay window. The renderer and game remain entirely Horizon-owned.
-@interface RLMLauncherSettingsGestureTarget : NSObject
-- (void)handle:(UIScreenEdgePanGestureRecognizer *)gesture;
-@end
-
-@implementation RLMLauncherSettingsGestureTarget
-- (void)handle:(UIScreenEdgePanGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded) return;
-    if ([gesture velocityInView:gesture.view].x >= 0) return;
-    UIWindow *window = UIWindow.mainWindow;
-    UIViewController *presenter = window.rootViewController;
-    while (presenter.presentedViewController) presenter = presenter.presentedViewController;
-    if ([presenter isKindOfClass:LauncherPreferencesViewController.class]) return;
-    LauncherPreferencesViewController *settings = [[LauncherPreferencesViewController alloc] init];
-    [presenter presentViewController:settings animated:YES completion:nil];
-}
-@end
-
-void RLMLauncher_attachControls(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIWindow *launcherWindow = UIWindow.mainWindow;
-        for (UIWindow *candidate in launcherWindow.windowScene.windows) {
-            UIViewController *controller = candidate.rootViewController;
-            if (![NSStringFromClass(controller.class) isEqualToString:@"WinitUIViewController"]) continue;
-
-            UIView *hostView = controller.view;
-            [rlmlHorizonControls removeFromSuperview];
-            rlmlHorizonControls = [[ControlLayout alloc] initWithFrame:hostView.bounds];
-            rlmlHorizonControls.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            rlmlHorizonControls.backgroundColor = UIColor.clearColor;
-            rlmlHorizonControls.userInteractionEnabled = YES;
-            NSString *layout = getPrefObject(@"control.default_ctrl");
-            if (![layout isKindOfClass:NSString.class] || layout.length == 0) layout = @"default.json";
-            [rlmlHorizonControls loadControlFile:layout];
-            for (UIView *view in rlmlHorizonControls.subviews) {
-                if ([view isKindOfClass:ControlButton.class]) {
-                    ControlButton *button = (ControlButton *)view;
-                    button.hidden = !button.displayInGame;
-                }
-            }
-            [hostView addSubview:rlmlHorizonControls];
-            [hostView bringSubviewToFront:rlmlHorizonControls];
-            // The Horizon Winit surface replaces Amethyst's old GameSurfaceView. Restore
-            // Amethyst's right-edge navigation entry point on the real gameplay surface.
-            if (!rlmlSettingsGestureTarget) {
-                rlmlSettingsGestureTarget = [RLMLauncherSettingsGestureTarget new];
-            }
-            if (rlmlSettingsEdgeGesture.view != hostView) {
-                [rlmlSettingsEdgeGesture.view removeGestureRecognizer:rlmlSettingsEdgeGesture];
-                rlmlSettingsEdgeGesture = [[UIScreenEdgePanGestureRecognizer alloc]
-                    initWithTarget:rlmlSettingsGestureTarget
-                    action:@selector(handle:)];
-                rlmlSettingsEdgeGesture.edges = UIRectEdgeRight;
-                [hostView addGestureRecognizer:rlmlSettingsEdgeGesture];
-            }
-            rlmlHorizonControlsHidden = NO;
-            rlmlHorizonControlsActive = YES;
-            break;
+// Winit retains a logical UIWindow for event identity, but its controller is
+// embedded as a child of Amethyst's SurfaceViewController. Amethyst's ControlLayout
+// remains the only visible control layer.
+void RLMLauncher_embedWinitController(void *rawController) {
+    if (!rawController) return;
+    void (^embed)(void) = ^{
+        SurfaceViewController *host = rlmlGameplayHost;
+        UIViewController *controller = (__bridge UIViewController *)rawController;
+        if (!host || !controller) {
+            NSLog(@"[RLMLauncher] Horizon embed failed: gameplay host or Winit controller is nil");
+            showDialog(@"Horizon could not launch", @"The gameplay host or Horizon window controller was unavailable.");
+            return;
         }
-    });
+        (void)host.view; // Force SurfaceViewController's normal view/control setup first.
+        UIView *gameView = controller.view;
+        if (!gameView) {
+            NSLog(@"[RLMLauncher] Horizon embed failed: Winit controller has no view");
+            showDialog(@"Horizon could not launch", @"Horizon created a window controller without a game view.");
+            return;
+        }
+        [host addChildViewController:controller];
+        gameView.frame = host.touchView.bounds;
+        gameView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        gameView.backgroundColor = UIColor.blackColor;
+        host.surfaceView.hidden = YES;
+        [host.touchView addSubview:gameView];
+        [controller didMoveToParentViewController:host];
+        for (UIGestureRecognizer *gesture in host.touchView.gestureRecognizers) {
+            // Keep Amethyst's right-edge navigation gesture; Winit owns gameplay touch input.
+            if (gesture != host.edgeGesture) gesture.enabled = NO;
+        }
+        rlmlHorizonControlsActive = YES;
+    };
+    if (NSThread.isMainThread) embed();
+    else dispatch_sync(dispatch_get_main_queue(), embed);
 }
 
 // Called by the embedded Horizon engine after its game window is torn down.
 // RLMLauncher's launcher window remains alive underneath it.
 void RLMLauncher_returnToLauncher(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIWindow *window = UIWindow.mainWindow;
-        Class winitController = NSClassFromString(@"WinitUIViewController");
-        for (UIWindow *candidate in window.windowScene.windows) {
-            if (candidate != window && winitController &&
-                [candidate.rootViewController isKindOfClass:winitController]) {
-                candidate.hidden = YES;
-            }
+        SurfaceViewController *host = rlmlGameplayHost;
+        UIViewController *child = host.childViewControllers.lastObject;
+        if (child) {
+            [child willMoveToParentViewController:nil];
+            [child.view removeFromSuperview];
+            [child removeFromParentViewController];
         }
+        rlmlGameplayHost = nil;
         rlmlHorizonControlsActive = NO;
-        rlmlHorizonControlsHidden = NO;
-        [rlmlHorizonControls removeFromSuperview];
-        rlmlHorizonControls = nil;
-        if (window) [window makeKeyAndVisible];
+        UIWindow *window = UIWindow.mainWindow;
+        if (window) {
+            window.rootViewController = [[LauncherSplitViewController alloc]
+                initWithStyle:UISplitViewControllerStyleDoubleColumn];
+            [window makeKeyAndVisible];
+        }
     });
+}
+
+
+
+// Import Horizon archives into its writable private directory. Each archive is staged and
+// signature-checked and staged before replacing an existing copy, so a failed copy cannot corrupt a prior one.
+@interface RLMLauncherAssetPicker : NSObject <UIDocumentPickerDelegate>
+@end
+
+@implementation RLMLauncherAssetPicker
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSSet<NSString *> *required = [NSSet setWithArray:@[@"engine-data.zip", @"lowbudget.zip", @"StarlingVisuals.zip"]];
+    NSURL *base = [[[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory
+                                                        inDomain:NSUserDomainMask] firstObject];
+    NSURL *destination = [base URLByAppendingPathComponent:@"Starling/assets" isDirectory:YES];
+    NSError *error = nil;
+    if (![[NSFileManager defaultManager] createDirectoryAtURL:destination
+                            withIntermediateDirectories:YES attributes:nil error:&error]) {
+        showDialog(@"Asset import failed", error.localizedDescription ?: @"Could not create Horizon's asset folder.");
+        return;
+    }
+    NSMutableArray<NSString *> *copied = [NSMutableArray array];
+    NSMutableArray<NSString *> *failed = [NSMutableArray array];
+    for (NSURL *source in urls) {
+        NSString *name = source.lastPathComponent;
+        if (![required containsObject:name]) continue;
+        BOOL access = [source startAccessingSecurityScopedResource];
+        NSError *itemError = nil;
+        NSFileHandle *handle = [NSFileHandle fileHandleForReadingFromURL:source error:&itemError];
+        NSData *header = handle ? [handle readDataOfLength:4] : nil;
+        [handle closeFile];
+        const unsigned char *bytes = header.bytes;
+        NSNumber *fileSize = [[[NSFileManager defaultManager] attributesOfItemAtPath:source.path error:nil] objectForKey:NSFileSize];
+        BOOL zipHeader = fileSize.unsignedLongLongValue >= 22 && header.length == 4 && bytes[0] == 'P' && bytes[1] == 'K' &&
+            ((bytes[2] == 3 && bytes[3] == 4) || (bytes[2] == 5 && bytes[3] == 6) ||
+             (bytes[2] == 7 && bytes[3] == 8));
+        if (!zipHeader) {
+            [failed addObject:[NSString stringWithFormat:@"%@ (not a ZIP file)", name]];
+            if (access) [source stopAccessingSecurityScopedResource];
+            continue;
+        }
+        NSURL *staged = [destination URLByAppendingPathComponent:[NSString stringWithFormat:@".%@.importing", name]];
+        NSURL *target = [destination URLByAppendingPathComponent:name];
+        [[NSFileManager defaultManager] removeItemAtURL:staged error:nil];
+        if (![[NSFileManager defaultManager] copyItemAtURL:source toURL:staged error:&itemError]) {
+            [failed addObject:[NSString stringWithFormat:@"%@ (%@)", name, itemError.localizedDescription ?: @"copy failed"]];
+            if (access) [source stopAccessingSecurityScopedResource];
+            continue;
+        }
+        // rename(2) replaces an existing destination atomically on the same filesystem.
+        if (rename(staged.path.fileSystemRepresentation, target.path.fileSystemRepresentation) != 0) {
+            itemError = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+            [failed addObject:[NSString stringWithFormat:@"%@ (%@)", name, itemError.localizedDescription ?: @"replace failed"]];
+            [[NSFileManager defaultManager] removeItemAtURL:staged error:nil];
+        } else {
+            [copied addObject:name];
+        }
+        if (access) [source stopAccessingSecurityScopedResource];
+    }
+    NSMutableArray<NSString *> *missing = [NSMutableArray array];
+    for (NSString *name in required) {
+        if (![[NSFileManager defaultManager] fileExistsAtPath:[destination URLByAppendingPathComponent:name].path])
+            [missing addObject:name];
+    }
+    [missing sortUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    if (missing.count || failed.count) {
+        NSString *message = [NSString stringWithFormat:@"Imported: %@\nMissing: %@\nFailed: %@\n\nSelect the remaining archives to continue.",
+            copied.count ? [copied componentsJoinedByString:@", "] : @"none",
+            missing.count ? [missing componentsJoinedByString:@", "] : @"none",
+            failed.count ? [failed componentsJoinedByString:@"\n"] : @"none"];
+        showDialog(@"Asset import incomplete", message);
+        return;
+    }
+    // Don't leave a modal success alert in front of the engine as it begins creating its view.
+    if (horizon_launch_game) horizon_launch_game();
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    showDialog(@"Import cancelled", @"Horizon needs its data archives to continue. Tap Play again to import them.");
+}
+@end
+
+void RLMLauncher_requestAssetImport(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *window = UIWindow.mainWindow;
+        UIViewController *presenter = window.rootViewController;
+        while (presenter.presentedViewController) presenter = presenter.presentedViewController;
+        if (!window || !presenter) {
+            showDialog(@"Asset import unavailable", @"RLMLauncher has no active window to present the file picker.");
+            return;
+        }
+        RLMLauncherAssetPicker *delegate = [RLMLauncherAssetPicker new];
+        UIDocumentPickerViewController *picker =
+            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTType.zip] asCopy:YES];
+        picker.allowsMultipleSelection = YES;
+        picker.delegate = delegate;
+        objc_setAssociatedObject(picker, @selector(RLMLauncher_requestAssetImport), delegate,
+                                OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [presenter presentViewController:picker animated:YES completion:nil];
+    });
+}
+
+void RLMLauncher_showHorizonLaunchError(const char *message) {
+    NSString *detail = message ? [NSString stringWithUTF8String:message] : nil;
+    if (detail.length == 0) detail = @"Horizon failed to start. Check the game log for details.";
+    showDialog(@"Horizon could not launch", detail);
 }
 
 void RLMLauncher_showRestartNotice(void) {

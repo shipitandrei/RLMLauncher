@@ -34,6 +34,7 @@ static GameSurfaceView* pojavWindow;
 
 @interface SurfaceViewController ()<UITextFieldDelegate, UIGestureRecognizerDelegate> {
 }
+- (void)sendKeyCode:(int)keycode pressed:(BOOL)pressed;
 
 @property(nonatomic) NSDictionary* metadata;
 
@@ -191,14 +192,26 @@ static GameSurfaceView* pojavWindow;
     self.inputTextField.font = [UIFont fontWithName:@"Menlo-Regular" size:20];
     self.inputTextField.clearsOnBeginEditing = YES;
     self.inputTextField.textAlignment = NSTextAlignmentCenter;
+    BOOL usesHorizonInput = [self.metadata[@"engine"] isEqual:@"horizon"];
     self.inputTextField.sendChar = ^(jchar keychar){
-        CallbackBridge_nativeSendChar(keychar);
+        if (usesHorizonInput) {
+            NSString *text = [NSString stringWithCharacters:&keychar length:1];
+            horizon_control_text(text.UTF8String);
+        } else {
+            CallbackBridge_nativeSendChar(keychar);
+        }
     };
     self.inputTextField.sendCharMods = ^(jchar keychar, int mods){
-        CallbackBridge_nativeSendCharMods(keychar, mods);
+        if (!usesHorizonInput) {
+            CallbackBridge_nativeSendCharMods(keychar, mods);
+        }
     };
     self.inputTextField.sendKey = ^(int key, int scancode, int action, int mods) {
-        CallbackBridge_nativeSendKey(key, scancode, action, mods);
+        if (usesHorizonInput) {
+            horizon_control_key(key, action != 0);
+        } else {
+            CallbackBridge_nativeSendKey(key, scancode, action, mods);
+        }
     };
 
     self.swipeableButtons = [[NSMutableArray alloc] init];
@@ -268,7 +281,9 @@ static GameSurfaceView* pojavWindow;
         [self switchToExternalDisplay];
     }
 
-    [self launchMinecraft];
+    if (![self.metadata[@"engine"] isEqual:@"horizon"]) {
+        [self launchMinecraft];
+    }
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -426,6 +441,7 @@ static GameSurfaceView* pojavWindow;
 }
 
 - (void)launchMinecraft {
+    if ([self.metadata[@"engine"] isEqual:@"horizon"]) return;
     showDialog(@"Horizon engine", @"The Java runtime has been removed. Horizon engine integration is the next step.");
 }
 
@@ -576,8 +592,8 @@ static GameSurfaceView* pojavWindow;
             callback_SurfaceViewController_touchHotbar(locationInView.x * screenScale, locationInView.y * screenScale) : -1;
             if (slot != -1 && currentHotbarSlot != slot && (event == ACTION_DOWN || currentHotbarSlot != -1)) {
                 currentHotbarSlot = slot;
-                CallbackBridge_nativeSendKey(slot, 0, 1, 0);
-                CallbackBridge_nativeSendKey(slot, 0, 0, 0);
+                [self sendKeyCode:GLFW_KEY_1 + slot pressed:YES];
+                [self sendKeyCode:GLFW_KEY_1 + slot pressed:NO];
                 return;
             } /* else if ((event == ACTION_MOVE || event == ACTION_UP) && slot == -1 && currentHotbarSlot != -1) {
                 return;
@@ -699,8 +715,8 @@ static GameSurfaceView* pojavWindow;
                     GLFW_MOUSE_BUTTON_RIGHT : GLFW_MOUSE_BUTTON_LEFT, 0, 0);
             });
         } else {
-            CallbackBridge_nativeSendKey(currentHotbarSlot, 0, 1, 0);
-            CallbackBridge_nativeSendKey(currentHotbarSlot, 0, 0, 0);
+            [self sendKeyCode:GLFW_KEY_1 + currentHotbarSlot pressed:YES];
+            [self sendKeyCode:GLFW_KEY_1 + currentHotbarSlot pressed:NO];
         }
     }
 }
@@ -718,8 +734,8 @@ static GameSurfaceView* pojavWindow;
         int hotbarSlot = self.enableHotbarGestures ?
             callback_SurfaceViewController_touchHotbar(point.x * screenScale, point.y * screenScale) : -1;
         if (hotbarSlot != -1 && currentHotbarSlot == hotbarSlot) {
-            CallbackBridge_nativeSendKey(GLFW_KEY_F, 0, 1, 0);
-            CallbackBridge_nativeSendKey(GLFW_KEY_F, 0, 0, 0);
+            [self sendKeyCode:GLFW_KEY_F pressed:YES];
+            [self sendKeyCode:GLFW_KEY_F pressed:NO];
         }
     }
 }
@@ -768,7 +784,7 @@ static GameSurfaceView* pojavWindow;
             if (self.enableMouseGestures)
                 CallbackBridge_nativeSendMouseButton(GLFW_MOUSE_BUTTON_LEFT, 1, 0);
         } else {
-            CallbackBridge_nativeSendKey(GLFW_KEY_Q, 0, 1, 0);
+            [self sendKeyCode:GLFW_KEY_Q pressed:YES];
         }
     } else if (sender.state == UIGestureRecognizerStateChanged) {
         // Nothing to do here, already handled in touchesMoved
@@ -780,7 +796,7 @@ static GameSurfaceView* pojavWindow;
             if (self.enableMouseGestures)
                 CallbackBridge_nativeSendMouseButton(GLFW_MOUSE_BUTTON_LEFT, 0, 0);
         } else {
-            CallbackBridge_nativeSendKey(GLFW_KEY_Q, 0, 0, 0);
+            [self sendKeyCode:GLFW_KEY_Q pressed:NO];
         }
     }
 }
@@ -806,13 +822,21 @@ static GameSurfaceView* pojavWindow;
 #pragma mark - Input view stuff
 
 -(BOOL)textFieldShouldReturn:(UITextField *)textField {
-    CallbackBridge_nativeSendKey(GLFW_KEY_ENTER, 0, 1, 0);
-    CallbackBridge_nativeSendKey(GLFW_KEY_ENTER, 0, 0, 0);
+    [self sendKeyCode:GLFW_KEY_ENTER pressed:YES];
+    [self sendKeyCode:GLFW_KEY_ENTER pressed:NO];
     textField.text = @" ";
     return YES;
 }
 
 #pragma mark - On-screen button functions
+
+- (void)sendKeyCode:(int)keycode pressed:(BOOL)pressed {
+    if ([self.metadata[@"engine"] isEqual:@"horizon"]) {
+        horizon_control_key(keycode, pressed);
+    } else {
+        CallbackBridge_nativeSendKey(keycode, 0, pressed ? 1 : 0, 0);
+    }
+}
 
 - (void)executebtn:(ControlButton *)sender withAction:(int)action {
     int held = action == ACTION_DOWN;
@@ -881,37 +905,14 @@ static GameSurfaceView* pojavWindow;
                     break;
             }
         } else if (keycode > 0) {
-            // Native Horizon controls for bindings with an exact gamepad equivalent.
-            if (keycode == GLFW_KEY_SPACE) {
-                horizon_control_button(0, held != 0); // Jump
-            } else if (held && keycode == GLFW_KEY_E) {
-                horizon_control_tap(0); // Inventory
-            } else if (held && keycode == GLFW_KEY_Q) {
-                horizon_control_tap(1); // Drop
-            } else if (held && keycode == GLFW_KEY_F) {
-                horizon_control_tap(2); // Offhand
-            } else if (held && keycode == GLFW_KEY_ESCAPE) {
-                horizon_control_tap(3); // Pause
-            } else if (held && keycode == GLFW_KEY_F5) {
-                horizon_control_tap(4); // Camera
-            } else if (held && keycode == GLFW_KEY_T) {
-                horizon_control_tap(5); // Chat
-            } else if (keycode == GLFW_KEY_TAB) {
-                horizon_control_button(4, held != 0); // Player list
-            } else {
-                // Unsupported bindings keep RLMLauncher's existing behavior for now.
-                CallbackBridge_nativeSendKey(keycode, 0, held, 0);
-            }
+            // Send the original Amethyst/GLFW keycode through Horizon's native keybinding path.
+            horizon_control_key(keycode, held != 0);
         }
     }
 }
 
 - (void)executebtn_down:(ControlButton *)sender
 {
-    if(self.shouldTriggerHaptic) {
-        [self.lightHaptic impactOccurred];
-    }
-    
     if (sender.savedBackgroundColor == nil) {
         [self executebtn:sender withAction:ACTION_DOWN];
     }

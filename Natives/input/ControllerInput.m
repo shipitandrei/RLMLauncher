@@ -41,9 +41,11 @@ BOOL leftShiftHeld;
 }
 
 + (void)sendKeyEvent:(int)controllerKeycode pressed:(BOOL)pressed {
-    int keycode;
+    int keycode = GLFW_KEY_UNKNOWN;
     __block NSMutableDictionary *mapping;
-    if (isGrabbing) {
+    if (isGrabbing || RLMLauncher_horizonControlsActive()) {
+        // Horizon owns the active game window; use Amethyst's gameplay controller map
+        // instead of the legacy Java pointer-grab flag, which Horizon never sets.
         mapping = gameMap;
     } else {
         mapping = menuMap;
@@ -55,63 +57,29 @@ BOOL leftShiftHeld;
         }
     }
 
-    switch (keycode) {
-        case GLFW_KEY_UNKNOWN:
-            // Do nothing
-            break;
-        case -GLFW_KEY_LEFT_SHIFT:
-            if (!pressed) {
-                leftShiftHeld = !leftShiftHeld;
-                horizon_control_button(1, leftShiftHeld); // Toggle sprint
-            }
-            break;
-        case SPECIALBTN_MOUSEPRI:
-            horizon_control_button(2, pressed); // Horizon attack
-            break;
-        case SPECIALBTN_MOUSEMID:
-            if (pressed) horizon_control_tap(6); // Horizon pick block
-            break;
-        case SPECIALBTN_MOUSESEC:
-            horizon_control_button(3, pressed); // Horizon use
-            break;
-        case GLFW_KEY_SPACE:
-            horizon_control_button(0, pressed); // Jump
-            break;
-        case GLFW_KEY_E:
-            if (pressed) horizon_control_tap(0); // Inventory
-            break;
-        case GLFW_KEY_Q:
-            if (pressed) horizon_control_tap(1); // Drop
-            break;
-        case GLFW_KEY_F:
-            if (pressed) horizon_control_tap(2); // Offhand
-            break;
-        case GLFW_KEY_ESCAPE:
-            if (pressed) horizon_control_tap(3); // Pause
-            break;
-        case GLFW_KEY_F5:
-            if (pressed) horizon_control_tap(4); // Camera
-            break;
-        case GLFW_KEY_T:
-            if (pressed) horizon_control_tap(5); // Chat
-            break;
-        case GLFW_KEY_TAB:
-            horizon_control_button(4, pressed); // Player list
-            break;
-        case SPECIALBTN_SCROLLUP:
-            CallbackBridge_nativeSendScroll(0, pressed ? 1 : 0);
-            break;
-        case SPECIALBTN_SCROLLDOWN:
-            CallbackBridge_nativeSendScroll(0, pressed ? -1 : 0);
-            break;
-        default:
-            if (keycode == GLFW_KEY_LEFT_SHIFT) {
-                leftShiftHeld = pressed;
-                horizon_control_button(1, pressed); // Hold sprint
-            } else {
-                CallbackBridge_nativeSendKey(keycode, 0, pressed, 0);
-            }
-            break;
+    if (keycode == GLFW_KEY_UNKNOWN) {
+        return;
+    }
+    if (keycode == -GLFW_KEY_LEFT_SHIFT) {
+        // Preserve Amethyst's legacy toggle-sprint gamepad binding.
+        if (!pressed) {
+            leftShiftHeld = !leftShiftHeld;
+            horizon_control_button(1, leftShiftHeld);
+        }
+        return;
+    }
+    if (keycode == SPECIALBTN_MOUSEPRI) {
+        horizon_control_button(2, pressed);
+    } else if (keycode == SPECIALBTN_MOUSESEC) {
+        horizon_control_button(3, pressed);
+    } else if (keycode == SPECIALBTN_MOUSEMID) {
+        if (pressed) horizon_control_tap(6);
+    } else if (keycode == SPECIALBTN_SCROLLUP) {
+        CallbackBridge_nativeSendScroll(0, pressed ? 1 : 0);
+    } else if (keycode == SPECIALBTN_SCROLLDOWN) {
+        CallbackBridge_nativeSendScroll(0, pressed ? -1 : 0);
+    } else if (keycode > 0) {
+        horizon_control_key(keycode, pressed);
     }
 }
 
@@ -189,19 +157,15 @@ BOOL leftShiftHeld;
         }
 
         // Update WASD states
-        CallbackBridge_nativeSendKey(GLFW_KEY_W, 0,
-            direction >= DIRECTION_NORTH_EAST &&
-            direction <= DIRECTION_NORTH_WEST, 0);
-        CallbackBridge_nativeSendKey(GLFW_KEY_A, 0,
-            direction >= DIRECTION_NORTH_WEST &&
-            direction <= DIRECTION_SOUTH_WEST, 0);
-        CallbackBridge_nativeSendKey(GLFW_KEY_S, 0,
-            direction >= DIRECTION_SOUTH_WEST &&
-            direction <= DIRECTION_SOUTH_EAST, 0);
-        CallbackBridge_nativeSendKey(GLFW_KEY_D, 0,
-            direction == DIRECTION_SOUTH_EAST ||
+        horizon_control_key(GLFW_KEY_W, direction >= DIRECTION_NORTH_EAST &&
+            direction <= DIRECTION_NORTH_WEST);
+        horizon_control_key(GLFW_KEY_A, direction >= DIRECTION_NORTH_WEST &&
+            direction <= DIRECTION_SOUTH_WEST);
+        horizon_control_key(GLFW_KEY_S, direction >= DIRECTION_SOUTH_WEST &&
+            direction <= DIRECTION_SOUTH_EAST);
+        horizon_control_key(GLFW_KEY_D, direction == DIRECTION_SOUTH_EAST ||
             direction == DIRECTION_EAST ||
-            direction == DIRECTION_NORTH_EAST, 0);
+            direction == DIRECTION_NORTH_EAST);
 
         lastLThumbDirection = direction;
     };

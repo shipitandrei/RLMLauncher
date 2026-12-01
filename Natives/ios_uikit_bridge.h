@@ -10,15 +10,19 @@ void launchInitialViewController(UIWindow *window);
 
 void RLMLauncher_returnToLauncher(void);
 void RLMLauncher_showRestartNotice(void);
-void RLMLauncher_attachControls(void);
-void RLMLauncher_toggleControls(void);
+void RLMLauncher_showHorizonLaunchError(const char *message);
+void RLMLauncher_requestAssetImport(void);
 bool RLMLauncher_horizonControlsActive(void);
+bool RLMLauncher_isGameplayWindowFocused(void);
+void RLMLauncher_embedWinitController(void *controller);
 
-// Native Horizon input API: typed controls, never synthesized keyboard events.
+// Native Horizon input API: typed controls plus GLFW-key-compatible input events.
 // Button IDs: 0 jump, 1 sprint, 2 attack, 3 use, 4 players, 5 sneak.
 void horizon_control_stick(float x, float y);
 void horizon_control_button(uint32_t button, bool down);
 void horizon_control_tap(uint32_t button);
+void horizon_control_key(int32_t keycode, bool down);
+void horizon_control_text(const char *text);
 
 // Horizon's native account-provider bridge. Only metadata crosses this boundary; provider
 // credentials remain in Horizon's sealed SecretStore.

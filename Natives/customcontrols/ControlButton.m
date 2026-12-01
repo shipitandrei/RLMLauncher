@@ -14,6 +14,10 @@
 #define INSERT_VALUE(KEY, VALUE) \
   string = [string stringByReplacingOccurrencesOfString:[NSString stringWithFormat:@"${%@}", @(KEY)] withString:VALUE];
 
+@interface ControlButton ()
+@property(nonatomic, strong) UIImpactFeedbackGenerator *controlHaptic;
+@end
+
 @implementation ControlButton
 
 + (void)load {
@@ -38,85 +42,19 @@
     instance.titleLabel.numberOfLines = 0;
     instance.titleLabel.textAlignment = NSTextAlignmentCenter;
     instance.properties = propArray;
-    // The original SurfaceViewController used to translate these controls into Java/GLFW
-    // events. RLMLauncher now routes the same configured buttons to Horizon's typed input API.
-    [instance addTarget:instance action:@selector(rlmlControlTouchDown:)
+    // Keep touch feedback owned by the actual control, not by the legacy
+    // SurfaceViewController event-routing path. This remains active when the
+    // Horizon Winit controller is embedded underneath Amethyst's controls.
+    instance.controlHaptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [instance addTarget:instance action:@selector(rlml_controlTouchDown)
        forControlEvents:UIControlEventTouchDown];
-    [instance addTarget:instance action:@selector(rlmlControlTouchUpInside:)
-       forControlEvents:UIControlEventTouchUpInside];
-    [instance addTarget:instance action:@selector(rlmlControlTouchUp:)
-       forControlEvents:UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-
     return instance;
 }
 
-- (int)rlmlKeycode {
-    NSArray *keycodes = self.properties[@"keycodes"];
-    return keycodes.count ? [keycodes[0] intValue] : 0;
-}
-
-- (int)rlmlHorizonButton {
-    switch ([self rlmlKeycode]) {
-        case GLFW_KEY_SPACE: return 0;             // Jump
-        case GLFW_KEY_LEFT_CONTROL: return 1;     // Sprint
-        case GLFW_KEY_LEFT_SHIFT: return 5;       // Sneak
-        case SPECIALBTN_MOUSEPRI: return 2;       // Attack
-        case SPECIALBTN_MOUSESEC: return 3;       // Use
-        case GLFW_KEY_TAB: return 4;              // Player list
-        default: return -1;
-    }
-}
-
-- (int)rlmlHorizonTap {
-    switch ([self rlmlKeycode]) {
-        case GLFW_KEY_E: return 0;                 // Inventory
-        case GLFW_KEY_Q: return 1;                 // Drop
-        case GLFW_KEY_F: return 2;                 // Offhand
-        case GLFW_KEY_ESCAPE:
-        case SPECIALBTN_MENU: return 3;            // Pause
-        case GLFW_KEY_F5: return 4;                // Camera
-        case GLFW_KEY_T: return 5;                 // Chat
-        case SPECIALBTN_MOUSEMID: return 6;        // Pick block
-        default: return -1;
-    }
-}
-
-- (void)rlmlControlTouchDown:(id)sender {
-    (void)sender;
-    if (!RLMLauncher_horizonControlsActive()) return;
-    if ([self rlmlKeycode] == SPECIALBTN_TOGGLECTRL) {
-        RLMLauncher_toggleControls();
-        return;
-    }
-    int button = [self rlmlHorizonButton];
-    if (button >= 0 && ![self.properties[@"isToggle"] boolValue]) {
-        horizon_control_button((uint32_t)button, true);
-        return;
-    }
-    int tap = [self rlmlHorizonTap];
-    if (tap >= 0) horizon_control_tap((uint32_t)tap);
-}
-
-- (void)rlmlControlTouchUpInside:(id)sender {
-    (void)sender;
-    if (!RLMLauncher_horizonControlsActive()) return;
-    int button = [self rlmlHorizonButton];
-    if (button < 0) return;
-    if ([self.properties[@"isToggle"] boolValue]) {
-        self.isToggleOn = !self.isToggleOn;
-        horizon_control_button((uint32_t)button, self.isToggleOn);
-    } else {
-        horizon_control_button((uint32_t)button, false);
-    }
-}
-
-- (void)rlmlControlTouchUp:(id)sender {
-    (void)sender;
-    if (!RLMLauncher_horizonControlsActive()) return;
-    int button = [self rlmlHorizonButton];
-    if (button >= 0 && ![self.properties[@"isToggle"] boolValue]) {
-        horizon_control_button((uint32_t)button, false);
-    }
+- (void)rlml_controlTouchDown {
+    if (getPrefBool(@"control.disable_haptics")) return;
+    [self.controlHaptic impactOccurred];
+    [self.controlHaptic prepare];
 }
 
 /*

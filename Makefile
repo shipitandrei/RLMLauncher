@@ -298,18 +298,14 @@ assets:
 
 payload: native dep_mg assets
 	echo '[RLMLauncher v$(VERSION)] payload - start'
-	if [ '$(PLATFORM)' = '2' ]; then \
-		for asset in engine-data.zip lowbudget.zip StarlingVisuals.zip; do \
-			test -s "$(HORIZON_DIR)/.local/ios/assets/$$asset" || { echo "Missing required Horizon asset: $(HORIZON_DIR)/.local/ios/assets/$$asset (run tools/ios_prepare.py first)" >&2; exit 1; }; \
-		done; \
-		mkdir -p $(WORKINGDIR)/RLMLauncher.app/assets; \
-		cp -R $(HORIZON_DIR)/.local/ios/assets/* $(WORKINGDIR)/RLMLauncher.app/assets/; \
-		python3 -c 'import json,sys,zipfile; p=sys.argv[1]; z=zipfile.ZipFile(p); bad=z.testzip(); assert bad is None, f"corrupt game-table entry: {bad}"; assert {"ios-recipe.json","ios-engine-id"} <= set(z.namelist()), "game-table metadata missing"; r=json.loads(z.read("ios-recipe.json")); assert r.get("format")==1 and r.get("files"), "invalid or empty game-table recipe"; assert z.read("ios-engine-id").decode().strip(), "empty game-table identity"; n=len(r["files"]); print("Verified packaged game tables:", n, "files")' "$(WORKINGDIR)/RLMLauncher.app/assets/engine-data.zip"; \
-	fi
+	# Game archives are user-imported at runtime; intentionally do not put them in the IPA.
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/RLMLauncher.app/libs)
 	cp -R $(SOURCEDIR)/Natives/resources/en.lproj/LaunchScreen.storyboardc $(WORKINGDIR)/RLMLauncher.app/Base.lproj/ || exit 1
 	cp -R $(SOURCEDIR)/Natives/resources/* $(WORKINGDIR)/RLMLauncher.app/ || exit 1
 	cp $(WORKINGDIR)/*.dylib $(WORKINGDIR)/RLMLauncher.app/Frameworks/ || exit 1
+	for asset in engine-data.zip lowbudget.zip StarlingVisuals.zip; do \
+		if [ -e "$(WORKINGDIR)/RLMLauncher.app/assets/$$asset" ]; then echo "ERROR: game archive $$asset was unexpectedly bundled; archives must be user-imported." >&2; exit 1; fi; \
+	done
 	$(call METHOD_DIRCHECK,$(OUTPUTDIR)/Payload)
 	cp -R $(WORKINGDIR)/RLMLauncher.app $(OUTPUTDIR)/Payload
 	ldid -S $(OUTPUTDIR)/Payload/RLMLauncher.app; \
