@@ -99,9 +99,16 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
     if (presented != nil) return;
 
     LauncherPreferencesViewController *settings = [[LauncherPreferencesViewController alloc] init];
+    settings.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeHostedSettings:)];
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
     navigation.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:navigation animated:YES completion:nil];
+}
+
+- (void)closeHostedSettings:(id)sender {
+    (void)sender;
+    [self dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)viewDidLayoutSubviews {
