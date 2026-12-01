@@ -117,6 +117,8 @@ void RLMLauncher_embedWinitController(void *rawController) {
             return;
         }
         (void)host.view; // Force SurfaceViewController's normal view/control setup first.
+        [host.view layoutIfNeeded];
+        [host.touchView layoutIfNeeded];
         UIView *gameView = controller.view;
         if (!gameView) {
             NSLog(@"[RLMLauncher] Horizon embed failed: Winit controller has no view");
@@ -124,11 +126,14 @@ void RLMLauncher_embedWinitController(void *rawController) {
             return;
         }
         [host addChildViewController:controller];
+        [host.touchView addSubview:gameView];
+        // Apply the host's final laid-out bounds only after the Winit view is attached.
+        // Its flexible autoresizing then follows Amethyst's gameplay area, not Horizon's
+        // detached logical UIWindow/screen geometry.
         gameView.frame = host.touchView.bounds;
         gameView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         gameView.backgroundColor = UIColor.blackColor;
         ((UIView *)host.surfaceView).hidden = YES;
-        [host.touchView addSubview:gameView];
         [controller didMoveToParentViewController:host];
         for (UIGestureRecognizer *gesture in host.touchView.gestureRecognizers) {
             // Keep Amethyst's right-edge navigation gesture; Winit owns gameplay touch input.
