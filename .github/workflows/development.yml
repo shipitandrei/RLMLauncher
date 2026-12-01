@@ -87,14 +87,12 @@ jobs:
         run: |
           export PATH=/opt/homebrew/bin:$PATH
           export HORIZON_DIR="$GITHUB_WORKSPACE/HorizonPE-iOS"
-          export SLIMMED=1
           if [ "${{ matrix.platform_name }}" == "ios" ]; then
-            # Build ipa and tipa for iOS
+            # Build standard IPA for iOS
             gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }}
-            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }} TROLLSTORE_JIT_ENT=1
           elif [ "${{ matrix.platform_name }}" == "tvos" ]; then
-            # Build tipa only for tvOS
-            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }} TROLLSTORE_JIT_ENT=1
+            # Build standard package for tvOS
+            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }}
           else
             # Build ipa only for everything else
             gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }}
@@ -105,24 +103,6 @@ jobs:
         with:
           name: com.shipitandrei.rlmlauncher-${{ matrix.platform_name }}.ipa
           path: artifacts/com.shipitandrei.rlmlauncher-*-${{ matrix.platform_name }}.ipa
-
-      - name: Upload regular tipa
-        uses: actions/upload-artifact@main
-        with:
-          name: com.shipitandrei.rlmlauncher-${{ matrix.platform_name }}-trollstore.tipa
-          path: artifacts/com.shipitandrei.rlmlauncher-*-${{ matrix.platform_name }}-trollstore.tipa
-
-      - name: Upload slimmed ipa
-        uses: actions/upload-artifact@main
-        with:
-          name: com.shipitandrei.rlmlauncher.slimmed-${{ matrix.platform_name }}.ipa
-          path: artifacts/com.shipitandrei.rlmlauncher.slimmed-*-${{ matrix.platform_name }}.ipa
-
-      - name: Upload slimmed tipa
-        uses: actions/upload-artifact@main
-        with:
-          name: com.shipitandrei.rlmlauncher.slimmed-${{ matrix.platform_name }}-trollstore.tipa
-          path: artifacts/com.shipitandrei.rlmlauncher.slimmed-*-${{ matrix.platform_name }}-trollstore.tipa
 
       - name: Upload PojavLauncher.dSYM
         uses: actions/upload-artifact@main
