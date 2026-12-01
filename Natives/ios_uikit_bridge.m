@@ -64,14 +64,13 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
     for (NSNumber *number in button.properties[@"keycodes"]) {
         int key = number.intValue;
         if (key > 0) { horizon_control_key(key, pressed); continue; }
-        if (!pressed) continue;
         switch (key) {
-            case -2: self.controlsHidden = !self.controlsHidden; self.controlsView.hidden = self.controlsHidden; break;
-            case -3: horizon_control_button(2, true); horizon_control_button(2, false); break;
-            case -4: horizon_control_button(3, true); horizon_control_button(3, false); break;
-            case -6: horizon_control_tap(6); break;
-            case -7: horizon_control_key( GLFW_KEY_PAGE_UP, true); horizon_control_key(GLFW_KEY_PAGE_UP, false); break;
-            case -8: horizon_control_key(GLFW_KEY_PAGE_DOWN, true); horizon_control_key(GLFW_KEY_PAGE_DOWN, false); break;
+            case -2: if (pressed) { self.controlsHidden = !self.controlsHidden; self.controlsView.hidden = self.controlsHidden; } break;
+            case -3: horizon_control_button(2, pressed); break;
+            case -4: horizon_control_button(3, pressed); break;
+            case -6: if (pressed) horizon_control_tap(6); break;
+            case -7: horizon_control_key(GLFW_KEY_PAGE_UP, pressed); break;
+            case -8: horizon_control_key(GLFW_KEY_PAGE_DOWN, pressed); break;
             default: break;
         }
     }
