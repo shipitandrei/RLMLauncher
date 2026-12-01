@@ -2,8 +2,11 @@
 #import "UIKit+hook.h"
 
 #import "customcontrols/ControlLayout.h"
-#import "GameSurfaceView.h"
 #import "PLLogOutputView.h"
+
+// The removed Java-era view has no header in this integration; the type is only used as a
+// pointer in this interface.
+@class GameSurfaceView;
 
 extern BOOL canAppendToLog;
 extern dispatch_group_t fatalExitGroup;
