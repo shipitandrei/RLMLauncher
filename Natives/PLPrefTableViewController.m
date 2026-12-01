@@ -54,7 +54,24 @@
 
     // Put navigation buttons back in place if we're first of the navigation controller
     if (self.hasDetail && self.navigationController) {
-        self.navigationItem.rightBarButtonItems = @[[sidebarViewController drawAccountButton], [self drawHelpButton]];
+        NSMutableArray<UIBarButtonItem *> *rightItems = [NSMutableArray array];
+        // Hosted gameplay presents preferences in its own navigation controller, without
+        // Amethyst's split-view sidebar. The sidebar macro dereferences viewControllers[0]
+        // and returns nil in that host, which made this array literal crash on appearance.
+        UISplitViewController *split = self.splitViewController;
+        if (split.viewControllers.count > 0) {
+            UINavigationController *sidebarNav = (UINavigationController *)split.viewControllers[0];
+            if ([sidebarNav isKindOfClass:UINavigationController.class] && sidebarNav.viewControllers.count > 0) {
+                LauncherMenuViewController *sidebar = (LauncherMenuViewController *)sidebarNav.viewControllers[0];
+                if ([sidebar isKindOfClass:LauncherMenuViewController.class]) {
+                    UIBarButtonItem *accountButton = [sidebar drawAccountButton];
+                    if (accountButton) [rightItems addObject:accountButton];
+                }
+            }
+        }
+        UIBarButtonItem *helpButton = [self drawHelpButton];
+        if (helpButton) [rightItems addObject:helpButton];
+        self.navigationItem.rightBarButtonItems = rightItems;
     }
 
     // Scan for child pane cells and reload them
