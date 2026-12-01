@@ -1,5 +1,6 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "AFNetworking.h"
+#import "authenticator/BaseAuthenticator.h"
 #import "CustomControlsViewController.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
