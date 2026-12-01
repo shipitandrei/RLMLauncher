@@ -4,7 +4,6 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
-#import "SurfaceViewController.h"
 #import <objc/message.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <stdio.h>
@@ -12,7 +11,33 @@
 
 extern void horizon_launch_game(void) __attribute__((weak_import));
 
-static __weak SurfaceViewController *rlmlGameplayHost;
+// The Java-era SurfaceViewController is not part of this build. The Horizon embedding bridge
+// only needs a controller with these anchors, so provide that host locally, without JNI.
+@interface RLMSurfaceHostViewController : UIViewController
+@property(nonatomic) UIView *touchView;
+@property(nonatomic) UIView *surfaceView;
+@property(nonatomic) UIScreenEdgePanGestureRecognizer *edgeGesture;
+- (instancetype)initWithMetadata:(NSDictionary *)metadata;
+@end
+
+@implementation RLMSurfaceHostViewController
+- (instancetype)initWithMetadata:(NSDictionary *)metadata {
+    self = [self init];
+    if (self) {
+        _touchView = [[UIView alloc] initWithFrame:self.view.bounds];
+        _touchView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view addSubview:_touchView];
+        _surfaceView = [[UIView alloc] initWithFrame:self.view.bounds];
+        _surfaceView.hidden = YES;
+        _edgeGesture = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:nil action:NULL];
+        _edgeGesture.edges = UIRectEdgeRight;
+        [self.view addGestureRecognizer:_edgeGesture];
+    }
+    return self;
+}
+@end
+
+static __weak RLMSurfaceHostViewController *rlmlGameplayHost;
 static BOOL rlmlHorizonControlsActive = NO;
 
 bool RLMLauncher_horizonControlsActive(void) {
@@ -50,7 +75,7 @@ void UIKit_launchMinecraftSurfaceVC(UIWindow *window, NSDictionary *metadata) {
     if (!window) return;
     NSMutableDictionary *hostMetadata = [metadata mutableCopy] ?: [NSMutableDictionary dictionary];
     hostMetadata[@"engine"] = @"horizon";
-    SurfaceViewController *host = [[SurfaceViewController alloc] initWithMetadata:hostMetadata];
+    RLMSurfaceHostViewController *host = [[RLMSurfaceHostViewController alloc] initWithMetadata:hostMetadata];
     rlmlGameplayHost = host;
     window.rootViewController = host;
     [window makeKeyAndVisible];
@@ -84,7 +109,7 @@ void launchInitialViewController(UIWindow *window) {
 void RLMLauncher_embedWinitController(void *rawController) {
     if (!rawController) return;
     void (^embed)(void) = ^{
-        SurfaceViewController *host = rlmlGameplayHost;
+        RLMSurfaceHostViewController *host = rlmlGameplayHost;
         UIViewController *controller = (__bridge UIViewController *)rawController;
         if (!host || !controller) {
             NSLog(@"[RLMLauncher] Horizon embed failed: gameplay host or Winit controller is nil");
@@ -119,7 +144,7 @@ void RLMLauncher_embedWinitController(void *rawController) {
 // RLMLauncher's launcher window remains alive underneath it.
 void RLMLauncher_returnToLauncher(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        SurfaceViewController *host = rlmlGameplayHost;
+        RLMSurfaceHostViewController *host = rlmlGameplayHost;
         UIViewController *child = host.childViewControllers.lastObject;
         if (child) {
             [child willMoveToParentViewController:nil];
