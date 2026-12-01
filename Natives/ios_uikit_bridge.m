@@ -4,6 +4,12 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "PLProfiles.h"
+#import "customcontrols/ControlLayout.h"
+#import "customcontrols/ControlButton.h"
+#import "customcontrols/ControlDrawer.h"
+#import "customcontrols/ControlSubButton.h"
+#include "glfw_keycodes.h"
 #import <objc/message.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <stdio.h>
@@ -17,7 +23,12 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 @property(nonatomic) UIView *touchView;
 @property(nonatomic) UIView *surfaceView;
 @property(nonatomic) UIScreenEdgePanGestureRecognizer *edgeGesture;
+@property(nonatomic) ControlLayout *controlsView;
+@property(nonatomic) BOOL controlsHidden;
 - (instancetype)initWithMetadata:(NSDictionary *)metadata;
+- (void)controlDown:(ControlButton *)button;
+- (void)controlUp:(ControlButton *)button;
+- (void)performControl:(ControlButton *)button pressed:(BOOL)pressed;
 @end
 
 @implementation RLMSurfaceHostViewController
@@ -32,9 +43,40 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
         _edgeGesture = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:nil action:NULL];
         _edgeGesture.edges = UIRectEdgeRight;
         [self.view addGestureRecognizer:_edgeGesture];
+        _controlsView = [[ControlLayout alloc] initWithFrame:self.view.bounds];
+        _controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        NSString *controlFile = [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"];
+        [_controlsView loadControlFile:controlFile];
+        for (ControlButton *button in _controlsView.subviews) {
+            button.canBeHidden = YES;
+            [button addTarget:self action:@selector(controlDown:) forControlEvents:UIControlEventTouchDown];
+            [button addTarget:self action:@selector(controlUp:) forControlEvents:UIControlEventTouchUpInside];
+            [button addTarget:self action:@selector(controlUp:) forControlEvents:UIControlEventTouchUpOutside];
+        }
+        [self.view addSubview:_controlsView];
     }
     return self;
 }
+
+- (void)controlDown:(ControlButton *)button { [self performControl:button pressed:YES]; }
+- (void)controlUp:(ControlButton *)button { [self performControl:button pressed:NO]; }
+- (void)performControl:(ControlButton *)button pressed:(BOOL)pressed {
+    for (NSNumber *number in button.properties[@"keycodes"]) {
+        int key = number.intValue;
+        if (key > 0) { horizon_control_key(key, pressed); continue; }
+        if (!pressed) continue;
+        switch (key) {
+            case -2: self.controlsHidden = !self.controlsHidden; self.controlsView.hidden = self.controlsHidden; break;
+            case -3: horizon_control_button(2, true); horizon_control_button(2, false); break;
+            case -4: horizon_control_button(3, true); horizon_control_button(3, false); break;
+            case -6: horizon_control_tap(6); break;
+            case -7: horizon_control_key( GLFW_KEY_PAGE_UP, true); horizon_control_key(GLFW_KEY_PAGE_UP, false); break;
+            case -8: horizon_control_key(GLFW_KEY_PAGE_DOWN, true); horizon_control_key(GLFW_KEY_PAGE_DOWN, false); break;
+            default: break;
+        }
+    }
+}
+
 @end
 
 static __weak RLMSurfaceHostViewController *rlmlGameplayHost;
@@ -131,6 +173,9 @@ void RLMLauncher_embedWinitController(void *rawController) {
         // Its flexible autoresizing then follows Amethyst's gameplay area, not Horizon's
         // detached logical UIWindow/screen geometry.
         gameView.frame = host.touchView.bounds;
+        host.controlsView.frame = host.view.bounds;
+        host.controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [host.view bringSubviewToFront:host.controlsView];
         gameView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         gameView.backgroundColor = UIColor.blackColor;
         ((UIView *)host.surfaceView).hidden = YES;
