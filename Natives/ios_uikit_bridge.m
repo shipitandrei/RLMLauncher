@@ -1,6 +1,7 @@
 #import "AppDelegate.h"
 #import "SceneDelegate.h"
 #import "LauncherSplitViewController.h"
+#import "LauncherPreferences.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
