@@ -128,7 +128,8 @@
 
     // The picker displays a friendly label, while the persisted profile keeps
     // the stable engine version identifier.
-    if ([self.profile[@"lastVersionId"] isEqualToString:@"RLMLauncher 26.3"]) {
+    if ([self.profile[@"lastVersionId"] isEqualToString:@"RLMLauncher 26.3"] ||
+        [self.profile[@"lastVersionId"] isEqualToString:@"Horizon 26.3"]) {
         self.profile[@"lastVersionId"] = @"horizon-26.3";
     }
 

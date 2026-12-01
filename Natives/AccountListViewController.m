@@ -333,15 +333,26 @@
     [controller addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSArray *textFields = controller.textFields;
         UITextField *usernameField = textFields[0];
-        if (usernameField.text.length < 3 || usernameField.text.length > 16) {
-            controller.message = localize(@"login.error.username.outOfRange", nil);
+        NSString *username = [usernameField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        BOOL validName = username.length >= 1 && username.length <= 16;
+        NSCharacterSet *invalidCharacters = [[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"] invertedSet];
+        validName = validName && [username rangeOfCharacterFromSet:invalidCharacters].location == NSNotFound;
+        if (!validName) {
+            controller.message = @"Minecraft usernames must be 1–16 characters and contain only letters, numbers, or underscores.";
             [self presentViewController:controller animated:YES completion:nil];
         } else {
             id callback = ^(id status, BOOL success) {
-                self.whenItemSelected();
-                [self dismissViewControllerAnimated:YES completion:nil];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!success) {
+                        controller.message = @"Could not save this offline account. Check RLMLauncher's storage and try again.";
+                        [self presentViewController:controller animated:YES completion:nil];
+                        return;
+                    }
+                    if (self.whenItemSelected) self.whenItemSelected();
+                    [self dismissViewControllerAnimated:YES completion:nil];
+                });
             };
-            [[[LocalAuthenticator alloc] initWithInput:usernameField.text] loginWithCallback:callback];
+            [[[LocalAuthenticator alloc] initWithInput:username] loginWithCallback:callback];
         }
     }]];
     [controller addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
