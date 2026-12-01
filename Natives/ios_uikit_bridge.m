@@ -53,7 +53,12 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
         _surfaceView.hidden = YES;
         _edgeGesture = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(handleRightEdgeSettings:)];
         _edgeGesture.edges = UIRectEdgeRight;
-        [self.view addGestureRecognizer:_edgeGesture];
+        _edgeGesture.delegate = self;
+        _edgeGesture.cancelsTouchesInView = NO;
+        _edgeGesture.allowedTouchTypes = @[@(UITouchTypeDirect)];
+        // Attach to the actual gameplay surface. A recognizer on the host controller's
+        // outer view was being bypassed/competed with by the embedded Winit child view.
+        [_touchView addGestureRecognizer:_edgeGesture];
         _controlsView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.bounds)];
         _controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _controlsView.multipleTouchEnabled = YES;
@@ -92,9 +97,19 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
     return self;
 }
 
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    // The edge gesture must coexist with Winit's gameplay recognizers and Amethyst controls.
+    return gestureRecognizer == self.edgeGesture || otherGestureRecognizer == self.edgeGesture;
+}
+
 - (void)handleRightEdgeSettings:(UIScreenEdgePanGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateEnded) return;
-    if ([gesture translationInView:self.view].x > -45.0) return;
+    CGPoint translation = [gesture translationInView:self.touchView];
+    CGPoint velocity = [gesture velocityInView:self.touchView];
+    // Right-edge gestures travel inward (negative X). Require a deliberate swipe, but
+    // don't depend solely on a large translation which can be truncated on fast swipes.
+    if (translation.x > -35.0 && velocity.x > -250.0) return;
     UIViewController *presented = self.presentedViewController;
     if (presented != nil) return;
 
