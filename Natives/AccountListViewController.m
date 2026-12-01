@@ -40,7 +40,12 @@
         BOOL isDir = NO;
         [fm fileExistsAtPath:path isDirectory:(&isDir)];
         if(!isDir && [file hasSuffix:@".json"]) {
-            [self.accountList addObject:parseJSONFromFile(path)];
+            NSDictionary *metadata = parseJSONFromFile(path);
+            // Hosted Horizon currently supports offline and Ely.by profiles only.
+            // Keep legacy Microsoft account files untouched, but hide them from this picker.
+            BOOL isEly = [metadata[@"horizonProvider"] isEqualToString:@"ely"];
+            BOOL isOffline = [metadata[@"expiresAt"] longValue] == 0 && metadata[@"xboxGamertag"] == nil;
+            if (isEly || isOffline) [self.accountList addObject:metadata];
         }
     }
 
@@ -119,7 +124,7 @@
         [self beginHorizonAccountPolling];
         return;
     }
-    if (selectedAccount[@"xboxGamertag"] == nil) {
+    if ([selectedAccount[@"expiresAt"] longValue] == 0 && selectedAccount[@"xboxGamertag"] == nil) {
         NSString *offlineName = selectedAccount[@"username"] ?: @"";
         self.elySigningCell = cell;
         self.horizonExpectedOfflineName = offlineName;
@@ -185,10 +190,6 @@
 
 - (void)actionAddAccount:(UITableViewCell *)sender {
     UIAlertController *picker = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    UIAlertAction *actionMicrosoft = [UIAlertAction actionWithTitle:localize(@"login.option.microsoft", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-        [self actionLoginMicrosoft:sender];
-    }];
-    [picker addAction:actionMicrosoft];
     UIAlertAction *actionEly = [UIAlertAction actionWithTitle:@"Ely.by" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) { [self actionLoginEly:sender]; }];
     [picker addAction:actionEly];
     UIAlertAction *actionLocal = [UIAlertAction actionWithTitle:localize(@"login.option.local", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {

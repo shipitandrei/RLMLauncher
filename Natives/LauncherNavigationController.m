@@ -13,6 +13,7 @@
 #import "utils.h"
 
 #import <objc/runtime.h>
+#include <string.h>
 
 #define AUTORESIZE_MASKS UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin
 
@@ -25,6 +26,10 @@
 @property(nonatomic) UIButton* buttonInstall;
 @property(nonatomic) UIBarButtonItem* buttonInstallItem;
 @property(nonatomic) int profileSelectedAt;
+@property(nonatomic, strong) NSTimer *horizonLaunchPollTimer;
+@property(nonatomic) NSInteger horizonLaunchPollAttempts;
+@property(nonatomic, copy) NSDictionary *horizonLaunchExpectedAccount;
+@property(nonatomic) BOOL horizonLaunchExpectedEly;
 
 @end
 
@@ -174,13 +179,97 @@
     [self presentViewController:vc animated:YES completion:nil];
 }
 
+- (NSDictionary *)horizonAccountSnapshot {
+    char *raw = horizon_account_state_json();
+    if (raw == NULL) return @{};
+    NSData *data = [NSData dataWithBytes:raw length:strlen(raw)];
+    horizon_account_string_free(raw);
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:kNilOptions error:nil];
+    return [parsed isKindOfClass:NSDictionary.class] ? parsed : @{};
+}
+
 - (void)launchMinecraft:(UIButton *)sender {
     (void)sender;
-    UIKit_launchMinecraftSurfaceVC(self.view.window, @{
-        @"engine": @"horizon",
-        @"version": @"26.3",
-        @"versionId": @"horizon-26.3"
-    });
+    BaseAuthenticator *auth = BaseAuthenticator.current;
+    if (auth == nil) {
+        showDialog(localize(@"Account", nil), @"Choose an offline or Ely.by account in Amethyst first.");
+        return;
+    }
+
+    NSDictionary *account = auth.authData ?: @{};
+    BOOL isEly = [account[@"horizonProvider"] isEqualToString:@"ely"];
+    BOOL isOffline = [auth isKindOfClass:LocalAuthenticator.class];
+    if (!isEly && !isOffline) {
+        showDialog(localize(@"Account", nil), @"RLMLauncher currently supports offline and Ely.by accounts. Remove or switch away from Microsoft accounts in Amethyst.");
+        return;
+    }
+
+    // Always activate the selected Amethyst profile in Horizon before opening the engine.
+    // These APIs complete asynchronously; the poll below waits for the matching session.
+    NSString *accountKey = account[@"horizonAccountKey"];
+    NSString *username = account[@"username"];
+    if ((isEly && accountKey.length == 0) || (isOffline && username.length == 0)) {
+        showDialog(localize(@"Account", nil), @"The selected account is missing its Horizon account key or username.");
+        return;
+    }
+    self.horizonLaunchExpectedAccount = [account copy];
+    self.horizonLaunchExpectedEly = isEly;
+    BOOL started = isEly
+        ? horizon_account_select(accountKey.UTF8String)
+        : horizon_account_add_offline(username.UTF8String);
+    if (!started) {
+        self.horizonLaunchExpectedAccount = nil;
+        showDialog(localize(@"Account", nil), @"Horizon could not start account activation. Please select the account again.");
+        return;
+    }
+    [self.horizonLaunchPollTimer invalidate];
+    self.horizonLaunchPollAttempts = 0;
+    self.horizonLaunchPollTimer = [NSTimer scheduledTimerWithTimeInterval:0.25
+        target:self selector:@selector(pollHorizonLaunchAccount) userInfo:nil repeats:YES];
+    [self pollHorizonLaunchAccount];
+}
+
+- (void)pollHorizonLaunchAccount {
+    self.horizonLaunchPollAttempts++;
+    BaseAuthenticator *auth = BaseAuthenticator.current;
+    NSDictionary *account = self.horizonLaunchExpectedAccount ?: @{};
+    if (auth == nil || ![auth.authData isEqualToDictionary:account]) {
+        [self.horizonLaunchPollTimer invalidate];
+        self.horizonLaunchPollTimer = nil;
+        self.horizonLaunchExpectedAccount = nil;
+        showDialog(localize(@"Account", nil), @"The selected account changed during activation. Press Play again.");
+        return;
+    }
+    NSDictionary *snapshot = [self horizonAccountSnapshot];
+    NSDictionary *active = snapshot[@"active"];
+    BOOL isEly = self.horizonLaunchExpectedEly;
+    BOOL isOffline = !isEly;
+    BOOL ready = isEly
+        ? ([snapshot[@"state"] isEqualToString:@"signed_in"] &&
+           [active[@"provider"] isEqualToString:@"ely"] &&
+           [active[@"key"] isEqualToString:(account[@"horizonAccountKey"] ?: @"")])
+        : ([snapshot[@"state"] isEqualToString:@"offline_profile"] &&
+           [snapshot[@"message"] isEqualToString:(account[@"username"] ?: @"")]);
+    if (ready) {
+        [self.horizonLaunchPollTimer invalidate];
+        self.horizonLaunchPollTimer = nil;
+        self.horizonLaunchExpectedAccount = nil;
+        UIKit_launchMinecraftSurfaceVC(self.view.window, @{
+            @"engine": @"horizon",
+            @"version": @"26.3",
+            @"versionId": @"horizon-26.3"
+        });
+        return;
+    }
+    if ([snapshot[@"state"] isEqualToString:@"failed"] || self.horizonLaunchPollAttempts >= 80) {
+        [self.horizonLaunchPollTimer invalidate];
+        self.horizonLaunchPollTimer = nil;
+        self.horizonLaunchExpectedAccount = nil;
+        NSString *reason = snapshot[@"message"];
+        if (reason.length == 0 || self.horizonLaunchPollAttempts >= 80)
+            reason = isEly ? @"Ely.by activation timed out. Check your connection and select the account again." : @"Offline profile activation timed out. Try selecting the profile again.";
+        showDialog(localize(@"Account", nil), reason);
+    }
 }
 
 - (void)performInstallOrShowDetails:(id)sender {
