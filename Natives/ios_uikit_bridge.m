@@ -144,6 +144,7 @@ static __weak RLMSurfaceHostViewController *RLMActiveSurfaceHost;
     self.gameDownloadLabel.text = [NSString stringWithFormat:@"%.1f MB of %.1f MB%@\n%llu of %llu files · %@", mbDone, mbTotal, speedText, files, filesTotal, etaText];
     self.gameDownloadBar.progress = total ? MIN(1.0, (float)done / (float)total) : 0.0;
     self.gameDownloadToast.hidden = NO;
+    [self.view bringSubviewToFront:self.gameDownloadToast];
 }
 - (void)hideGameDownloadProgress { self.gameDownloadToast.hidden = YES; }
 
