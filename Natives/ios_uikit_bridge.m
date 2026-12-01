@@ -102,7 +102,7 @@ void RLMLauncher_embedWinitController(void *rawController) {
         gameView.frame = host.touchView.bounds;
         gameView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         gameView.backgroundColor = UIColor.blackColor;
-        host.surfaceView.hidden = YES;
+        ((UIView *)host.surfaceView).hidden = YES;
         [host.touchView addSubview:gameView];
         [controller didMoveToParentViewController:host];
         for (UIGestureRecognizer *gesture in host.touchView.gestureRecognizers) {
@@ -149,7 +149,7 @@ void RLMLauncher_returnToLauncher(void) {
  didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSSet<NSString *> *required = [NSSet setWithArray:@[@"engine-data.zip", @"lowbudget.zip", @"StarlingVisuals.zip"]];
     NSURL *base = [[[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory
-                                                        inDomain:NSUserDomainMask] firstObject];
+                                                        inDomains:NSUserDomainMask] firstObject];
     NSURL *destination = [base URLByAppendingPathComponent:@"Starling/assets" isDirectory:YES];
     NSError *error = nil;
     if (![[NSFileManager defaultManager] createDirectoryAtURL:destination
@@ -227,8 +227,9 @@ void RLMLauncher_requestAssetImport(void) {
             return;
         }
         RLMLauncherAssetPicker *delegate = [RLMLauncherAssetPicker new];
+        UTType *zipType = [UTType typeWithIdentifier:@"public.zip-archive"];
         UIDocumentPickerViewController *picker =
-            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTType.zip] asCopy:YES];
+            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[zipType] asCopy:YES];
         picker.allowsMultipleSelection = YES;
         picker.delegate = delegate;
         objc_setAssociatedObject(picker, @selector(RLMLauncher_requestAssetImport), delegate,
