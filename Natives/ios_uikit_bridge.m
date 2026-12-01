@@ -85,7 +85,7 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
         _inputTextField.autocapitalizationType = UITextAutocapitalizationTypeNone;
         _inputTextField.autocorrectionType = UITextAutocorrectionTypeNo;
         _inputTextField.spellCheckingType = UITextSpellCheckingTypeNo;
-        _inputTextField.textContentType = UITextContentTypeNone;
+        _inputTextField.textContentType = nil;
         _inputTextField.returnKeyType = UIReturnKeyDone;
         [self.view addSubview:_inputTextField];
     }
