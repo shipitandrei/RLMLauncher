@@ -493,7 +493,6 @@ void RLMLauncher_updateAmethystDownloadProgress(uint64_t done, uint64_t total) {
             RLMAmethystDownloadProgress = [NSProgress progressWithTotalUnitCount:(total ? (int64_t)total : -1)];
             RLMAmethystDownloadProgress.kind = NSProgressKindFile;
             RLMAmethystDownloadProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
-            RLMAmethystDownloadProgress.localizedDescription = @"Downloading Minecraft";
         }
         RLMAmethystDownloadProgress.totalUnitCount = total ? (int64_t)total : -1;
         RLMAmethystDownloadProgress.completedUnitCount = (int64_t)done;
