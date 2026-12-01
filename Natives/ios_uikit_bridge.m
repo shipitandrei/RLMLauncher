@@ -30,6 +30,11 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 @property(nonatomic) UITextField *inputTextField;
 @property(nonatomic) NSMutableArray<ControlButton *> *swipeableButtons;
 @property(nonatomic) ControlButton *swipingButton;
+@property(nonatomic) UIVisualEffectView *gameDownloadToast;
+@property(nonatomic) UILabel *gameDownloadLabel;
+@property(nonatomic) UIProgressView *gameDownloadBar;
+- (void)showGameDownloadProgress:(uint64_t)done total:(uint64_t)total fetched:(uint64_t)fetched files:(uint64_t)files filesTotal:(uint64_t)filesTotal speed:(double)speed eta:(double)eta;
+- (void)hideGameDownloadProgress;
 - (instancetype)initWithMetadata:(NSDictionary *)metadata;
 - (void)controlDown:(ControlButton *)button;
 - (void)controlUpInside:(ControlButton *)button;
@@ -39,6 +44,8 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 - (void)finishControl:(ControlButton *)button outside:(BOOL)outside;
 - (void)performControl:(ControlButton *)button pressed:(BOOL)pressed;
 @end
+
+static __weak RLMSurfaceHostViewController *RLMActiveSurfaceHost;
 
 @implementation RLMSurfaceHostViewController
 - (instancetype)initWithMetadata:(NSDictionary *)metadata {
@@ -80,6 +87,39 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
             }
         }
         [self.view addSubview:_controlsView];
+        RLMActiveSurfaceHost = self;
+
+        // Native Amethyst-style compact progress pill replaces Horizon's full-screen setup card.
+        _gameDownloadToast = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]];
+        _gameDownloadToast.translatesAutoresizingMaskIntoConstraints = NO;
+        _gameDownloadToast.layer.cornerRadius = 24.0;
+        _gameDownloadToast.layer.masksToBounds = YES;
+        _gameDownloadToast.hidden = YES;
+        _gameDownloadLabel = [UILabel new];
+        _gameDownloadLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _gameDownloadLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
+        _gameDownloadLabel.textColor = UIColor.whiteColor;
+        _gameDownloadLabel.numberOfLines = 2;
+        _gameDownloadBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+        _gameDownloadBar.translatesAutoresizingMaskIntoConstraints = NO;
+        _gameDownloadBar.progressTintColor = [UIColor colorWithRed:0.56 green:0.48 blue:1.0 alpha:1.0];
+        _gameDownloadBar.trackTintColor = [UIColor colorWithWhite:1.0 alpha:0.20];
+        [_gameDownloadToast.contentView addSubview:_gameDownloadBar];
+        [_gameDownloadToast.contentView addSubview:_gameDownloadLabel];
+        [self.view addSubview:_gameDownloadToast];
+        [NSLayoutConstraint activateConstraints:@[
+            [_gameDownloadToast.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+            [_gameDownloadToast.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-12.0],
+            [_gameDownloadToast.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-32.0],
+            [_gameDownloadToast.widthAnchor constraintGreaterThanOrEqualToConstant:260.0],
+            [_gameDownloadLabel.leadingAnchor constraintEqualToAnchor:_gameDownloadToast.contentView.leadingAnchor constant:16.0],
+            [_gameDownloadLabel.trailingAnchor constraintEqualToAnchor:_gameDownloadToast.contentView.trailingAnchor constant:-16.0],
+            [_gameDownloadLabel.topAnchor constraintEqualToAnchor:_gameDownloadToast.contentView.topAnchor constant:13.0],
+            [_gameDownloadBar.leadingAnchor constraintEqualToAnchor:_gameDownloadLabel.leadingAnchor],
+            [_gameDownloadBar.trailingAnchor constraintEqualToAnchor:_gameDownloadLabel.trailingAnchor],
+            [_gameDownloadBar.topAnchor constraintEqualToAnchor:_gameDownloadLabel.bottomAnchor constant:9.0],
+            [_gameDownloadBar.bottomAnchor constraintEqualToAnchor:_gameDownloadToast.contentView.bottomAnchor constant:-13.0]
+        ]];
 
         // Keep Amethyst's legacy keyboard control working in the hosted view. The field stays
         // outside the visible game area; UIKit owns the keyboard and Horizon receives committed
@@ -96,6 +136,16 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
     }
     return self;
 }
+
+- (void)showGameDownloadProgress:(uint64_t)done total:(uint64_t)total fetched:(uint64_t)fetched files:(uint64_t)files filesTotal:(uint64_t)filesTotal speed:(double)speed eta:(double)eta {
+    double mbDone = (double)done / 1000000.0, mbTotal = (double)total / 1000000.0;
+    NSString *speedText = speed > 0.01 ? [NSString stringWithFormat:@" (%.1f MB/s)", speed] : @"";
+    NSString *etaText = eta >= 0.0 ? [NSString stringWithFormat:@"About %.0f seconds remaining", eta] : @"Calculating remaining time";
+    self.gameDownloadLabel.text = [NSString stringWithFormat:@"%.1f MB of %.1f MB%@\n%llu of %llu files · %@", mbDone, mbTotal, speedText, files, filesTotal, etaText];
+    self.gameDownloadBar.progress = total ? MIN(1.0, (float)done / (float)total) : 0.0;
+    self.gameDownloadToast.hidden = NO;
+}
+- (void)hideGameDownloadProgress { self.gameDownloadToast.hidden = YES; }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
  shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
@@ -481,4 +531,11 @@ void RLMLauncher_showHorizonLaunchError(const char *message) {
 
 void RLMLauncher_showRestartNotice(void) {
     showDialog(@"Restart required", @"A fresh app launch is required before another Minecraft session. Close and reopen RLMLauncher to play again.");
+}
+
+void RLMLauncher_showGameDownloadProgress(uint64_t done, uint64_t total, uint64_t fetched, uint64_t files, uint64_t filesTotal, double speedMBps, double secondsRemaining) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [RLMActiveSurfaceHost showGameDownloadProgress:done total:total fetched:fetched files:files filesTotal:filesTotal speed:speedMBps eta:secondsRemaining]; });
+}
+void RLMLauncher_hideGameDownloadProgress(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [RLMActiveSurfaceHost hideGameDownloadProgress]; });
 }

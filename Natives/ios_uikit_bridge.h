@@ -12,6 +12,9 @@ void RLMLauncher_returnToLauncher(void);
 void RLMLauncher_showRestartNotice(void);
 void RLMLauncher_showHorizonLaunchError(const char *message);
 void RLMLauncher_requestAssetImport(void);
+// Native Amethyst-style compact game-resource download progress overlay.
+void RLMLauncher_showGameDownloadProgress(uint64_t done, uint64_t total, uint64_t fetched, uint64_t files, uint64_t filesTotal, double speedMBps, double secondsRemaining);
+void RLMLauncher_hideGameDownloadProgress(void);
 bool RLMLauncher_horizonControlsActive(void);
 bool RLMLauncher_isGameplayWindowFocused(void);
 void RLMLauncher_embedWinitController(void *controller);
