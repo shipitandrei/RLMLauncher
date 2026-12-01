@@ -28,26 +28,24 @@
 
     NSFileManager *fm = NSFileManager.defaultManager;
     NSArray *files = [fm contentsOfDirectoryAtPath:path error:nil];
-    BOOL isDir;
     for (NSString *file in files) {
-        [fm fileExistsAtPath:path isDirectory:(&isDir)];
-        if (isDir && ![file isEqualToString:@"default"]) {
+        NSString *entry = [path stringByAppendingPathComponent:file];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:entry isDirectory:&isDir] && isDir && ![file isEqualToString:@"default"]) {
             [self.array addObject:file];
         }
     }
 }
 
-- (void)changeSelectionTo:(NSString *)name {
-    if (getenv("DEMO_LOCK")) return;
+- (BOOL)changeSelectionTo:(NSString *)name {
+    if (getenv("DEMO_LOCK")) return NO;
 
-    setPrefObject(@"general.game_directory", name);
-    NSString *multidirPath = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), name];
-    NSString *lasmPath = @(getenv("GAME_DIR"));
-    [NSFileManager.defaultManager removeItemAtPath:lasmPath error:nil];
-    [NSFileManager.defaultManager createSymbolicLinkAtPath:lasmPath withDestinationPath:multidirPath error:nil];
-    [NSFileManager.defaultManager changeCurrentDirectoryPath:lasmPath];
-    toggleIsolatedPref(NO);
+    if (!configureGameDirectory(name)) {
+        showDialog(localize(@"Error", nil), [NSString stringWithFormat:@"Could not activate instance %@", name]);
+        return NO;
+    }
     [self.navigationController performSelector:@selector(reloadProfileList)];
+    return YES;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
@@ -111,7 +109,10 @@ viewForFooterInSection:(NSInteger)section
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [self changeSelectionTo:self.array[indexPath.row]];
+    if (![self changeSelectionTo:self.array[indexPath.row]]) {
+        [tableView deselectRowAtIndexPath:indexPath animated:NO];
+        return;
+    }
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
     for (int i = 0; i < self.array.count; i++) {
         UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0]];
@@ -256,21 +257,34 @@ viewForFooterInSection:(NSInteger)section
         return;
     }
 
-    NSError *error;
+    NSError *error = nil;
 
-    NSString *dest = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), sender.text];
+    NSString *name = [sender.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (name.length == 0 || [name containsString:@"/"] || [name containsString:@"\\"] || [name isEqualToString:@"."] || [name isEqualToString:@".."] || [name isEqualToString:@"default"]) {
+        showDialog(localize(@"Error", nil), @"Choose a valid, non-reserved instance name.");
+        if (!isFooterView) sender.text = sender.placeholder;
+        return;
+    }
+    NSString *dest = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), name];
+    if (!isFooterView && [name isEqualToString:sender.placeholder]) return;
+    if (isFooterView && [NSFileManager.defaultManager fileExistsAtPath:dest]) {
+        showDialog(localize(@"Error", nil), @"An instance with that name already exists.");
+        sender.text = @"";
+        return;
+    }
     if (isFooterView) {
         [NSFileManager.defaultManager createDirectoryAtPath:dest withIntermediateDirectories:NO attributes:nil error:&error];
     } else {
         NSString *source = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), sender.placeholder];
-        [NSFileManager.defaultManager moveItemAtPath:source toPath:dest error:&error];
+        if ([NSFileManager.defaultManager fileExistsAtPath:dest]) error = [NSError errorWithDomain:@"RLMLauncherInstances" code:2 userInfo:@{NSLocalizedDescriptionKey:@"An instance with that name already exists."}];
+        else [NSFileManager.defaultManager moveItemAtPath:source toPath:dest error:&error];
     }
 
     if (error == nil) {
-        [self changeSelectionTo:sender.text];
+        if (![self changeSelectionTo:name]) return;
         if (isFooterView) {
             NSIndexPath *indexPath = [NSIndexPath indexPathForRow:self.array.count inSection:0];
-            [self.array addObject:sender.text];
+            [self.array addObject:name];
             [self.tableView beginUpdates];
             [self.tableView insertRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
             [self.tableView endUpdates];
@@ -279,7 +293,7 @@ viewForFooterInSection:(NSInteger)section
             sender.text = @"";
         } else {
             int index = [self.array indexOfObject:sender.placeholder];
-            self.array[index] = sender.placeholder = sender.text;
+            self.array[index] = sender.placeholder = name;
             NSIndexPath *indexPath = [NSIndexPath indexPathForRow:index inSection:0];
             [self tableView:self.tableView didSelectRowAtIndexPath:indexPath];
         }

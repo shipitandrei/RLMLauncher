@@ -266,13 +266,19 @@
 
     // Reset states
     unsetenv("DEMO_LOCK");
-    setenv("GAME_DIR", [NSString stringWithFormat:@"%s/Library/Application Support/minecraft", getenv("AME_HOME")].UTF8String, 1);
+    if (isDemo) {
+        setenv("DEMO_LOCK", "1", 1);
+        NSString *demoPath = [@(getenv("AME_HOME")) stringByAppendingPathComponent:@".demo"];
+        [NSFileManager.defaultManager createDirectoryAtPath:demoPath withIntermediateDirectories:YES attributes:nil error:nil];
+        setenv("GAME_DIR", demoPath.fileSystemRepresentation, 1);
+        [NSFileManager.defaultManager changeCurrentDirectoryPath:demoPath];
+    } else {
+        configureGameDirectory(getPrefObject(@"general.game_directory") ?: @"default");
+    }
 
     id subtitle;
     if (isDemo) {
         subtitle = localize(@"login.option.demo", nil);
-        setenv("DEMO_LOCK", "1", 1);
-        setenv("GAME_DIR", [NSString stringWithFormat:@"%s/.demo", getenv("AME_HOME")].UTF8String, 1);
     } else if ([selected[@"horizonProvider"] isEqualToString:@"ely"]) {
         subtitle = @"Ely.by";
     } else if (selected[@"xboxGamertag"] == nil) {

@@ -2,6 +2,8 @@
 
 void loadPreferences(BOOL reset);
 void toggleIsolatedPref(BOOL forceEnable);
+BOOL configureGameDirectory(NSString *instanceName);
+void migrateLegacyGameDirectory(void);
 
 id getPrefObject(NSString *key);
 BOOL getPrefBool(NSString *key);

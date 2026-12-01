@@ -17,10 +17,63 @@ void loadPreferences(BOOL reset) {
 }
 
 void toggleIsolatedPref(BOOL forceEnable) {
-    if (!pref.instancePath) {
+    if (getenv("GAME_DIR")) {
         pref.instancePath = [NSString stringWithFormat:@"%s/launcher_preferences.plist", getenv("GAME_DIR")];
     }
     [pref toggleIsolationForced:forceEnable];
+}
+
+BOOL configureGameDirectory(NSString *instanceName) {
+    if (!instanceName.length || [instanceName containsString:@"/"] || [instanceName containsString:@"\\"] || [instanceName isEqualToString:@"."] || [instanceName isEqualToString:@".."] ) return NO;
+    NSString *home = @(getenv("AME_HOME"));
+    NSString *instancePath = [[home stringByAppendingPathComponent:@"instances"] stringByAppendingPathComponent:instanceName];
+    NSError *error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:instancePath withIntermediateDirectories:YES attributes:nil error:&error]) {
+        NSLog(@"[Instances] Failed to create %@: %@", instancePath, error);
+        return NO;
+    }
+    setPrefObject(@"general.game_directory", instanceName);
+    setenv("GAME_DIR", instancePath.fileSystemRepresentation, 1);
+    if (![NSFileManager.defaultManager changeCurrentDirectoryPath:instancePath]) {
+        NSLog(@"[Instances] Failed to change cwd to %@", instancePath);
+        return NO;
+    }
+    toggleIsolatedPref(NO);
+    return YES;
+}
+
+void migrateLegacyGameDirectory(void) {
+    NSString *home = @(getenv("AME_HOME"));
+    NSString *instances = [home stringByAppendingPathComponent:@"instances"];
+    NSString *defaultPath = [instances stringByAppendingPathComponent:@"default"];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSError *error = nil;
+    [fm createDirectoryAtPath:defaultPath withIntermediateDirectories:YES attributes:nil error:&error];
+    if (error) { NSLog(@"[Instances] Could not create default instance: %@", error); return; }
+
+    // Move legacy game data from Documents into instances/default, leaving launcher-owned files in place.
+    NSSet *launcherOwned = [NSSet setWithArray:@[@"accounts", @"controlmap", @"instances", @".demo", @"latestlog.txt", @"latestlog.old.txt", @"launcher_preferences_v2.plist", @"launcher_preferences.plist", @"resolv.conf", @"Library"]];
+    NSArray *items = [fm contentsOfDirectoryAtPath:home error:&error];
+    if (error) { NSLog(@"[Instances] Could not enumerate legacy root: %@", error); return; }
+    for (NSString *item in items) {
+        if ([launcherOwned containsObject:item]) continue;
+        NSString *source = [home stringByAppendingPathComponent:item];
+        NSString *destination = [defaultPath stringByAppendingPathComponent:item];
+        if ([fm fileExistsAtPath:destination]) {
+            NSLog(@"[Instances] Keeping both; migration destination already exists: %@", item);
+            continue;
+        }
+        if (![fm moveItemAtPath:source toPath:destination error:&error]) {
+            NSLog(@"[Instances] Migration failed for %@: %@", item, error);
+            error = nil;
+        } else {
+            NSLog(@"[Instances] Migrated legacy game data %@ into default instance", item);
+        }
+    }
+    // Remove the old launcher alias only if it's a symlink, never delete a real folder with data.
+    NSString *legacyAlias = [home stringByAppendingPathComponent:@"Library/Application Support/minecraft"];
+    NSDictionary *attrs = [fm attributesOfItemAtPath:legacyAlias error:nil];
+    if ([attrs[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) [fm removeItemAtPath:legacyAlias error:nil];
 }
 
 id getPrefObject(NSString *key) {

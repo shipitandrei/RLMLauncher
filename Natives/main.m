@@ -204,32 +204,15 @@ void init_setupCustomControls() {
 }
 
 void init_setupMultiDir() {
-    NSString *multidir = getPrefObject(@"general.game_directory");
-    if (multidir.length == 0) {
-        multidir = @"default";
-        setPrefObject(@"general.game_directory", multidir);
-        NSLog(@"[Pre-init] Game directory was not set. Defaulting to %@ for future use.\n", multidir);
-    } else {
-        NSLog(@"[Pre-init] Restored game directory preference (%@)\n", multidir);
+    NSString *instanceName = getPrefObject(@"general.game_directory");
+    if (!instanceName.length) instanceName = @"default";
+    migrateLegacyGameDirectory();
+    NSString *demoPath = [@(getenv("AME_HOME")) stringByAppendingPathComponent:@".demo"];
+    [fm createDirectoryAtPath:demoPath withIntermediateDirectories:YES attributes:nil error:nil];
+    if (!configureGameDirectory(instanceName)) {
+        NSLog(@"[Pre-init] Failed to activate instance %@; falling back to default", instanceName);
+        configureGameDirectory(@"default");
     }
-
-    const char *home = getenv("AME_HOME");
-    NSString *lasmPath = [NSString stringWithFormat:@"%s/Library/Application Support/minecraft", home];
-    NSString *multidirPath = [NSString stringWithFormat:@"%s/instances/%@", home, multidir];
-
-
-    NSArray *dirsToCreate = @[
-        [NSString stringWithFormat:@"%s/.demo", home],
-        lasmPath.stringByDeletingLastPathComponent,
-        multidirPath
-    ];
-    for (NSString *dir in dirsToCreate) {
-        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-    }
-    [fm removeItemAtPath:lasmPath error:nil];
-    [fm createSymbolicLinkAtPath:lasmPath withDestinationPath:multidirPath error:nil];
-    [fm changeCurrentDirectoryPath:lasmPath];
-    setenv("GAME_DIR", lasmPath.UTF8String, 1);
 }
 
 void init_setupResolvConf() {
