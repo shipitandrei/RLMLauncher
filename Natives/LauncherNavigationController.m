@@ -193,7 +193,7 @@
     (void)sender;
     BaseAuthenticator *auth = BaseAuthenticator.current;
     if (auth == nil) {
-        showDialog(localize(@"Account", nil), @"Choose an offline or Ely.by account in Amethyst first.");
+        showDialog(localize(@"Account", nil), @"Choose an offline or Ely.by account in RLMLauncher first.");
         return;
     }
 
@@ -201,7 +201,7 @@
     BOOL isEly = [account[@"horizonProvider"] isEqualToString:@"ely"];
     BOOL isOffline = [auth isKindOfClass:LocalAuthenticator.class];
     if (!isEly && !isOffline) {
-        showDialog(localize(@"Account", nil), @"RLMLauncher currently supports offline and Ely.by accounts. Remove or switch away from Microsoft accounts in Amethyst.");
+        showDialog(localize(@"Account", nil), @"RLMLauncher currently supports offline and Ely.by accounts. Remove or switch away from Microsoft accounts in RLMLauncher.");
         return;
     }
 
