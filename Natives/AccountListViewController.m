@@ -158,7 +158,7 @@
         self.tableView.userInteractionEnabled = NO;
         [self addActivityIndicatorTo:cell];
         if (!horizon_account_add_offline(offlineName.UTF8String)) {
-            [self finishHorizonAccountWaitWithError:@"Could not select the offline profile in Horizon."];
+            [self finishHorizonAccountWaitWithError:@"Could not select the offline profile."];
             return;
         }
         [self beginHorizonAccountPolling];

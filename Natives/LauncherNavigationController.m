@@ -144,7 +144,7 @@
     remoteVersionList = [@[@{
         @"id": @"horizon-26.3",
         @"type": @"horizon",
-        @"name": @"Horizon 26.3"
+        @"name": @"RLMLauncher 26.3"
     }] mutableCopy];
     self.buttonInstall.enabled = YES;
     self.buttonInstallItem.enabled = YES;
@@ -210,7 +210,7 @@
     NSString *accountKey = account[@"horizonAccountKey"];
     NSString *username = account[@"username"];
     if ((isEly && accountKey.length == 0) || (isOffline && username.length == 0)) {
-        showDialog(localize(@"Account", nil), @"The selected account is missing its Horizon account key or username.");
+        showDialog(localize(@"Account", nil), @"The selected account is missing required account information.");
         return;
     }
     self.horizonLaunchExpectedAccount = [account copy];
@@ -220,7 +220,7 @@
         : horizon_account_add_offline(username.UTF8String);
     if (!started) {
         self.horizonLaunchExpectedAccount = nil;
-        showDialog(localize(@"Account", nil), @"Horizon could not start account activation. Please select the account again.");
+        showDialog(localize(@"Account", nil), @"RLMLauncher could not activate this account. Please select it again.");
         return;
     }
     [self.horizonLaunchPollTimer invalidate];

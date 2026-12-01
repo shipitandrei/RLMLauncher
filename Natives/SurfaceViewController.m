@@ -442,7 +442,7 @@ static GameSurfaceView* pojavWindow;
 
 - (void)launchMinecraft {
     if ([self.metadata[@"engine"] isEqual:@"horizon"]) return;
-    showDialog(@"Horizon engine", @"The Java runtime has been removed. Horizon engine integration is the next step.");
+    showDialog(@"RLMLauncher", @"This game version is not available.");
 }
 
 - (void)loadCustomControls {

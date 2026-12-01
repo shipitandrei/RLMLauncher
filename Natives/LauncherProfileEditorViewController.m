@@ -128,7 +128,7 @@
 
     // The picker displays a friendly label, while the persisted profile keeps
     // the stable engine version identifier.
-    if ([self.profile[@"lastVersionId"] isEqualToString:@"Horizon 26.3"]) {
+    if ([self.profile[@"lastVersionId"] isEqualToString:@"RLMLauncher 26.3"]) {
         self.profile[@"lastVersionId"] = @"horizon-26.3";
     }
 
@@ -186,7 +186,7 @@
     self.versionPickerView.dataSource = self;
     self.versionPickerToolbar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 390, 44.0)];
     self.versionTypeControl = [[UISegmentedControl alloc] initWithItems:@[
-        @"Horizon"
+        @"RLMLauncher"
     ]];
     self.versionTypeControl.frame = CGRectMake(0, 0, 390, 44.0);
     self.versionTypeControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -238,7 +238,7 @@
     self.versionList = @[@{
         @"id": @"horizon-26.3",
         @"type": @"horizon",
-        @"name": @"Horizon 26.3"
+        @"name": @"RLMLauncher 26.3"
     }];
     self.versionSelectedAt = 0;
     [self.versionPickerView reloadAllComponents];

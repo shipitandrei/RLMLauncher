@@ -267,7 +267,7 @@ void UIKit_launchMinecraftSurfaceVC(UIWindow *window, NSDictionary *metadata) {
     if (horizon_launch_game) {
         horizon_launch_game();
     } else {
-        showDialog(@"Horizon engine", @"The Horizon engine library is not linked yet.");
+        showDialog(@"RLMLauncher", @"The game engine is not available yet.");
     }
 }
 
@@ -298,7 +298,7 @@ void RLMLauncher_embedWinitController(void *rawController) {
         UIViewController *controller = (__bridge UIViewController *)rawController;
         if (!host || !controller) {
             NSLog(@"[RLMLauncher] Horizon embed failed: gameplay host or Winit controller is nil");
-            showDialog(@"Horizon could not launch", @"The gameplay host or Horizon window controller was unavailable.");
+            showDialog(@"RLMLauncher could not launch", @"The gameplay host or game window controller was unavailable.");
             return;
         }
         (void)host.view; // Force SurfaceViewController's normal view/control setup first.
@@ -307,7 +307,7 @@ void RLMLauncher_embedWinitController(void *rawController) {
         UIView *gameView = controller.view;
         if (!gameView) {
             NSLog(@"[RLMLauncher] Horizon embed failed: Winit controller has no view");
-            showDialog(@"Horizon could not launch", @"Horizon created a window controller without a game view.");
+            showDialog(@"RLMLauncher could not launch", @"The game window controller was created without a game view.");
             return;
         }
         [host addChildViewController:controller];
@@ -433,7 +433,7 @@ void RLMLauncher_returnToLauncher(void) {
     if (horizon_launch_game) horizon_launch_game();
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    showDialog(@"Import cancelled", @"Horizon needs its data archives to continue. Tap Play again to import them.");
+    showDialog(@"Import cancelled", @"RLMLauncher needs its game data archives to continue. Tap Play again to import them.");
 }
 @end
 
@@ -460,10 +460,10 @@ void RLMLauncher_requestAssetImport(void) {
 
 void RLMLauncher_showHorizonLaunchError(const char *message) {
     NSString *detail = message ? [NSString stringWithUTF8String:message] : nil;
-    if (detail.length == 0) detail = @"Horizon failed to start. Check the game log for details.";
-    showDialog(@"Horizon could not launch", detail);
+    if (detail.length == 0) detail = @"The game failed to start. Check the game log for details.";
+    showDialog(@"RLMLauncher could not launch", detail);
 }
 
 void RLMLauncher_showRestartNotice(void) {
-    showDialog(@"Restart required", @"Horizon currently needs a fresh app launch before another Minecraft session. Close and reopen RLMLauncher to play again.");
+    showDialog(@"Restart required", @"A fresh app launch is required before another Minecraft session. Close and reopen RLMLauncher to play again.");
 }

@@ -12,12 +12,12 @@ static PLProfiles* current;
 + (id)defaultProfiles {
     return @{
         @"profiles": @{
-            @"Horizon 26.3": @{
-                @"name": @"Horizon 26.3",
+            @"RLMLauncher 26.3": @{
+                @"name": @"RLMLauncher 26.3",
                 @"lastVersionId": @"horizon-26.3"
             }
         },
-        @"selectedProfile": @"Horizon 26.3"
+        @"selectedProfile": @"RLMLauncher 26.3"
     }.mutableCopy;
 }
 
