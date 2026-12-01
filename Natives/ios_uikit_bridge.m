@@ -1,6 +1,7 @@
 #import "AppDelegate.h"
 #import "SceneDelegate.h"
 #import "LauncherSplitViewController.h"
+#import "LauncherPreferencesViewController.h"
 #import "LauncherPreferences.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
@@ -50,7 +51,7 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
         [self.view addSubview:_touchView];
         _surfaceView = [[UIView alloc] initWithFrame:self.view.bounds];
         _surfaceView.hidden = YES;
-        _edgeGesture = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:nil action:NULL];
+        _edgeGesture = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(handleRightEdgeSettings:)];
         _edgeGesture.edges = UIRectEdgeRight;
         [self.view addGestureRecognizer:_edgeGesture];
         _controlsView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.bounds)];
@@ -81,12 +82,26 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
         _inputTextField = [[UITextField alloc] initWithFrame:CGRectMake(0, -40, 1, 1)];
         _inputTextField.delegate = self;
         _inputTextField.alpha = 0.01;
+        _inputTextField.autocapitalizationType = UITextAutocapitalizationTypeNone;
         _inputTextField.autocorrectionType = UITextAutocorrectionTypeNo;
         _inputTextField.spellCheckingType = UITextSpellCheckingTypeNo;
+        _inputTextField.textContentType = UITextContentTypeNone;
         _inputTextField.returnKeyType = UIReturnKeyDone;
         [self.view addSubview:_inputTextField];
     }
     return self;
+}
+
+- (void)handleRightEdgeSettings:(UIScreenEdgePanGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateEnded) return;
+    if ([gesture translationInView:self.view].x > -45.0) return;
+    UIViewController *presented = self.presentedViewController;
+    if (presented != nil) return;
+
+    LauncherPreferencesViewController *settings = [[LauncherPreferencesViewController alloc] init];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
+    navigation.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:navigation animated:YES completion:nil];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -99,19 +114,26 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 }
 
 - (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
-    if (range.length > 0 && string.length == 0) {
+    if (range.length > 0) {
         for (NSUInteger i = 0; i < range.length; i++) {
             horizon_control_key(GLFW_KEY_BACKSPACE, true);
             horizon_control_key(GLFW_KEY_BACKSPACE, false);
         }
     }
     if (string.length > 0) horizon_control_text(string.UTF8String);
-    return NO;
+    // Let UIKit keep its own text buffer. Returning NO leaves the keyboard believing
+    // the field is empty, which causes repeated auto-capitalization and broken deletes.
+    return YES;
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)textField {
+    textField.text = @"";
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     horizon_control_key(GLFW_KEY_ENTER, true);
     horizon_control_key(GLFW_KEY_ENTER, false);
+    textField.text = @"";
     [textField resignFirstResponder];
     return YES;
 }
@@ -174,7 +196,7 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
                     if (self.inputTextField.isFirstResponder) {
                         [self.inputTextField resignFirstResponder];
                     } else {
-                        self.inputTextField.text = @" ";
+                        self.inputTextField.text = @"";
                         [self.inputTextField becomeFirstResponder];
                     }
                 }

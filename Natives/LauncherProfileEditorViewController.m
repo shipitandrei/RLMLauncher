@@ -51,8 +51,6 @@
     if ([self.oldName length] == 0) {
         self.setPreference(nil, @"name", @"New Profile");
     }
-    NSArray *rendererKeys = getRendererKeys(YES);
-    NSArray *rendererList = getRendererNames(YES);
     NSArray *touchControlList = [self listFilesAtPath:[NSString stringWithFormat:@"%s/controlmap", getenv("AME_HOME")]];
     NSArray *gamepadControlList = [self listFilesAtPath:[NSString stringWithFormat:@"%s/controlmap/gamepads", getenv("AME_HOME")]];
 
@@ -90,13 +88,6 @@
               @"title": @"preference.title.game_directory",
               @"type": self.typeTextField,
               @"placeholder": [NSString stringWithFormat:@". -> /Documents/instances/%@", getPrefObject(@"general.game_directory")]
-            },
-            // Video and renderer settings
-            @{@"key": @"renderer",
-              @"icon": @"cpu",
-              @"type": self.typePickField,
-              @"pickKeys": rendererKeys,
-              @"pickList": rendererList
             },
             // Control settings
             @{@"key": @"defaultTouchCtrl",

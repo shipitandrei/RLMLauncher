@@ -29,6 +29,7 @@ void horizon_control_text(const char *text);
 bool horizon_account_ely_sign_in(const char *username, const char *password, const char *otp);
 bool horizon_account_select(const char *key);
 bool horizon_account_add_offline(const char *name);
+bool horizon_account_import_offline_profiles(const char *names_json);
 bool horizon_account_remove(const char *key);
 char *horizon_account_state_json(void);
 void horizon_account_string_free(char *value);

@@ -13,9 +13,6 @@
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
-@interface LauncherPreferencesViewController()
-@property(nonatomic) NSArray<NSString*> *rendererKeys, *rendererList;
-@end
 
 @implementation LauncherPreferencesViewController
 
@@ -45,8 +42,6 @@
     
     self.prefSections = @[@"general", @"video", @"control", @"debug"];
 
-    self.rendererKeys = getRendererKeys(NO);
-    self.rendererList = getRendererNames(NO);
     
     BOOL(^whenNotInGame)() = ^BOOL(){
         return self.navigationController != nil;
@@ -153,16 +148,8 @@
               }
             }
         ], @[
-            // Video and renderer settings
+            // Video settings (the Horizon engine has no selectable Java renderer).
             @{@"icon": @"video"},
-            @{@"key": @"renderer",
-              @"hasDetail": @YES,
-              @"icon": @"cpu",
-              @"type": self.typePickField,
-              @"enableCondition": whenNotInGame,
-              @"pickKeys": self.rendererKeys,
-              @"pickList": self.rendererList
-            },
             @{@"key": @"resolution",
               @"hasDetail": @YES,
               @"icon": @"viewfinder",

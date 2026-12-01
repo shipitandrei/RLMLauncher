@@ -18,7 +18,6 @@
             @"debug_logging": @(!CONFIG_RELEASE),
         }.mutableCopy,
         @"video": @{ // Video & Audio
-            @"renderer": @"auto",
             @"resolution": @(100),
             @"max_framerate": @YES,
             @"performance_hud": @NO,

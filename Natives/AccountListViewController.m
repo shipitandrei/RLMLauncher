@@ -49,14 +49,40 @@
         }
     }
 
+    // Import every offline name Amethyst already knows into Horizon's native profile store.
+    // This keeps the two account pickers in sync without changing the active player.
+    NSMutableArray *offlineNames = [NSMutableArray array];
+    for (NSDictionary *entry in self.accountList) {
+        if ([entry[@"expiresAt"] longValue] == 0 && entry[@"xboxGamertag"] == nil && entry[@"username"])
+            [offlineNames addObject:entry[@"username"]];
+    }
+    NSData *offlineData = [NSJSONSerialization dataWithJSONObject:offlineNames options:0 error:nil];
+    NSString *offlineJSON = [[NSString alloc] initWithData:offlineData encoding:NSUTF8StringEncoding] ?: @"[]";
+    horizon_account_import_offline_profiles(offlineJSON.UTF8String);
+
     NSDictionary *snapshot = [self horizonAccountSnapshot];
     NSMutableSet *existingKeys = [NSMutableSet set];
-    for (NSDictionary *entry in self.accountList) if (entry[@"horizonAccountKey"]) [existingKeys addObject:entry[@"horizonAccountKey"]];
+    NSMutableSet *existingOfflineNames = [NSMutableSet set];
+    for (NSDictionary *entry in self.accountList) {
+        if (entry[@"horizonAccountKey"]) [existingKeys addObject:entry[@"horizonAccountKey"]];
+        if ([entry[@"expiresAt"] longValue] == 0 && entry[@"xboxGamertag"] == nil && entry[@"username"])
+            [existingOfflineNames addObject:entry[@"username"]];
+    }
     for (NSDictionary *account in snapshot[@"accounts"]) {
-        if (![account[@"provider"] isEqualToString:@"ely"] || [existingKeys containsObject:account[@"key"]]) continue;
-        NSMutableDictionary *metadata = [self metadataForHorizonAccount:account];
-        [self.accountList addObject:metadata];
-        [self persistHorizonMetadata:metadata];
+        NSString *provider = account[@"provider"];
+        if ([provider isEqualToString:@"ely"] && ![existingKeys containsObject:account[@"key"]]) {
+            NSMutableDictionary *metadata = [self metadataForHorizonAccount:account];
+            [self.accountList addObject:metadata];
+            [self persistHorizonMetadata:metadata];
+        } else if ([provider isEqualToString:@"offline"] && ![existingOfflineNames containsObject:account[@"name"]]) {
+            NSMutableDictionary *metadata = [@{
+                @"username": account[@"name"] ?: @"",
+                @"profileId": @"00000000-0000-0000-0000-000000000000",
+                @"expiresAt": @0
+            } mutableCopy];
+            [self.accountList addObject:metadata];
+            [self persistHorizonMetadata:metadata];
+        }
     }
     [self.tableView setSeparatorStyle:UITableViewCellSeparatorStyleSingleLine];
 }
@@ -156,9 +182,12 @@
 
         NSDictionary *entry = self.accountList[indexPath.row];
         NSString *str = entry[@"horizonAccountKey"] ?: entry[@"username"];
+        NSString *horizonKey = [entry[@"horizonProvider"] isEqualToString:@"ely"] ? str :
+            ([entry[@"expiresAt"] longValue] == 0 && entry[@"xboxGamertag"] == nil ? [@"offline:" stringByAppendingString:str] : str);
         NSFileManager *fm = [NSFileManager defaultManager];
         NSString *path = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), str];
-        if ([entry[@"horizonProvider"] isEqualToString:@"ely"]) horizon_account_remove([str UTF8String]);
+        if ([entry[@"horizonProvider"] isEqualToString:@"ely"] || ([entry[@"expiresAt"] longValue] == 0 && entry[@"xboxGamertag"] == nil))
+            horizon_account_remove(horizonKey.UTF8String);
         if (self.whenDelete != nil) self.whenDelete(str);
         NSString *xuid = entry[@"xuid"];
         if (xuid) {

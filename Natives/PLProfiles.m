@@ -48,8 +48,7 @@ static PLProfiles* current;
 
     NSDictionary *prefDefaults = @{
         @"defaultTouchCtrl": @"control.default_ctrl",
-        @"defaultGamepadCtrl": @"control.default_gamepad_ctrl",
-        @"renderer": @"video.renderer"
+        @"defaultGamepadCtrl": @"control.default_gamepad_ctrl"
     };
     return getPrefObject(prefDefaults[key]);
 }
