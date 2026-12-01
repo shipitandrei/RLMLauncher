@@ -315,7 +315,6 @@
                 }
             }
         ], @[
-        ], @[
             // Debug settings - only recommended for developer use
             @{@"icon": @"ladybug"},
             @{@"key": @"debug_hide_home_indicator",
