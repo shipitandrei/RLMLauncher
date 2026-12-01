@@ -104,6 +104,12 @@ NSMutableDictionary* createButton(NSString* name, int* keycodes, NSString* dynam
     }
 }
 
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    // A cancelled UIKit touch must never leave Horizon walking with a stale stick vector.
+    self.thumb.center = self.mCenter;
+    [self callbackMoveX:0 Y:0];
+}
+
 - (void)callbackMoveX:(CGFloat)xValue Y:(CGFloat)yValue {
 #ifdef DEBUG_JOYSTICK
     static UILabel *debugLabel;

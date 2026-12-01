@@ -19,15 +19,22 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 
 // The Java-era SurfaceViewController is not part of this build. The Horizon embedding bridge
 // only needs a controller with these anchors, so provide that host locally, without JNI.
-@interface RLMSurfaceHostViewController : UIViewController
+@interface RLMSurfaceHostViewController : UIViewController <UITextFieldDelegate, UIGestureRecognizerDelegate>
 @property(nonatomic) UIView *touchView;
 @property(nonatomic) UIView *surfaceView;
 @property(nonatomic) UIScreenEdgePanGestureRecognizer *edgeGesture;
 @property(nonatomic) ControlLayout *controlsView;
 @property(nonatomic) BOOL controlsHidden;
+@property(nonatomic) UITextField *inputTextField;
+@property(nonatomic) NSMutableArray<ControlButton *> *swipeableButtons;
+@property(nonatomic) ControlButton *swipingButton;
 - (instancetype)initWithMetadata:(NSDictionary *)metadata;
 - (void)controlDown:(ControlButton *)button;
-- (void)controlUp:(ControlButton *)button;
+- (void)controlUpInside:(ControlButton *)button;
+- (void)controlUpOutside:(ControlButton *)button;
+- (void)controlCancelled:(ControlButton *)button;
+- (void)controlSwipe:(UIPanGestureRecognizer *)recognizer;
+- (void)finishControl:(ControlButton *)button outside:(BOOL)outside;
 - (void)performControl:(ControlButton *)button pressed:(BOOL)pressed;
 @end
 
@@ -37,40 +44,147 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
     if (self) {
         _touchView = [[UIView alloc] initWithFrame:self.view.bounds];
         _touchView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _touchView.multipleTouchEnabled = YES;
+        self.view.multipleTouchEnabled = YES;
         [self.view addSubview:_touchView];
         _surfaceView = [[UIView alloc] initWithFrame:self.view.bounds];
         _surfaceView.hidden = YES;
         _edgeGesture = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:nil action:NULL];
         _edgeGesture.edges = UIRectEdgeRight;
         [self.view addGestureRecognizer:_edgeGesture];
-        _controlsView = [[ControlLayout alloc] initWithFrame:self.view.bounds];
+        _controlsView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.bounds)];
         _controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _controlsView.multipleTouchEnabled = YES;
         NSString *controlFile = [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"];
         [_controlsView loadControlFile:controlFile];
+        _swipeableButtons = [NSMutableArray array];
         for (ControlButton *button in _controlsView.subviews) {
+            button.multipleTouchEnabled = YES;
             button.canBeHidden = YES;
             [button addTarget:self action:@selector(controlDown:) forControlEvents:UIControlEventTouchDown];
-            [button addTarget:self action:@selector(controlUp:) forControlEvents:UIControlEventTouchUpInside];
-            [button addTarget:self action:@selector(controlUp:) forControlEvents:UIControlEventTouchUpOutside];
+            [button addTarget:self action:@selector(controlUpInside:) forControlEvents:UIControlEventTouchUpInside];
+            [button addTarget:self action:@selector(controlUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
+            [button addTarget:self action:@selector(controlCancelled:) forControlEvents:UIControlEventTouchCancel];
+            if ([button.properties[@"isSwipeable"] boolValue]) {
+                UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(controlSwipe:)];
+                pan.delegate = self;
+                [button addGestureRecognizer:pan];
+                [_swipeableButtons addObject:button];
+            }
         }
         [self.view addSubview:_controlsView];
+
+        // Keep Amethyst's legacy keyboard control working in the hosted view. The field stays
+        // outside the visible game area; UIKit owns the keyboard and Horizon receives committed
+        // text and editing keys through the same native input bridge as the controls.
+        _inputTextField = [[UITextField alloc] initWithFrame:CGRectMake(0, -40, 1, 1)];
+        _inputTextField.delegate = self;
+        _inputTextField.alpha = 0.01;
+        _inputTextField.autocorrectionType = UITextAutocorrectionTypeNo;
+        _inputTextField.spellCheckingType = UITextSpellCheckingTypeNo;
+        _inputTextField.returnKeyType = UIReturnKeyDone;
+        [self.view addSubview:_inputTextField];
     }
     return self;
 }
 
-- (void)controlDown:(ControlButton *)button { [self performControl:button pressed:YES]; }
-- (void)controlUp:(ControlButton *)button { [self performControl:button pressed:NO]; }
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.touchView.frame = self.view.bounds;
+    self.surfaceView.frame = self.view.bounds;
+    self.controlsView.frame = getSafeArea(self.view.bounds);
+    UIViewController *gameController = self.childViewControllers.lastObject;
+    if (gameController) gameController.view.frame = self.touchView.bounds;
+}
+
+- (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
+    if (range.length > 0 && string.length == 0) {
+        for (NSUInteger i = 0; i < range.length; i++) {
+            horizon_control_key(GLFW_KEY_BACKSPACE, true);
+            horizon_control_key(GLFW_KEY_BACKSPACE, false);
+        }
+    }
+    if (string.length > 0) horizon_control_text(string.UTF8String);
+    return NO;
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    horizon_control_key(GLFW_KEY_ENTER, true);
+    horizon_control_key(GLFW_KEY_ENTER, false);
+    [textField resignFirstResponder];
+    return YES;
+}
+
+- (void)controlDown:(ControlButton *)button {
+    if (button.savedBackgroundColor == nil) [self performControl:button pressed:YES];
+    if ([self.swipeableButtons containsObject:button]) self.swipingButton = button;
+}
+
+- (void)finishControl:(ControlButton *)button outside:(BOOL)outside {
+    if (!button) return;
+    if (self.swipingButton == button) {
+        [self performControl:button pressed:NO];
+        self.swipingButton = nil;
+        return;
+    }
+    if (button.savedBackgroundColor == nil) {
+        [self performControl:button pressed:NO];
+        return;
+    }
+    if (outside) return;
+
+    button.isToggleOn = !button.isToggleOn;
+    if (button.isToggleOn) {
+        button.backgroundColor = [self.view.tintColor colorWithAlphaComponent:CGColorGetAlpha(button.savedBackgroundColor.CGColor)];
+        [self performControl:button pressed:YES];
+    } else {
+        button.backgroundColor = button.savedBackgroundColor;
+        [self performControl:button pressed:NO];
+    }
+}
+
+- (void)controlUpInside:(ControlButton *)button { [self finishControl:button outside:NO]; }
+- (void)controlUpOutside:(ControlButton *)button { [self finishControl:button outside:YES]; }
+- (void)controlCancelled:(ControlButton *)button { [self finishControl:button outside:YES]; }
+
+- (void)controlSwipe:(UIPanGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateCancelled || recognizer.state == UIGestureRecognizerStateEnded) {
+        [self finishControl:self.swipingButton outside:NO];
+        return;
+    }
+    CGPoint location = [recognizer locationInView:self.controlsView];
+    for (ControlButton *button in self.swipeableButtons) {
+        if (CGRectContainsPoint(button.frame, location) && self.swipingButton != button) {
+            [self finishControl:self.swipingButton outside:NO];
+            self.swipingButton = button;
+            [self performControl:button pressed:YES];
+            break;
+        }
+    }
+}
+
 - (void)performControl:(ControlButton *)button pressed:(BOOL)pressed {
     for (NSNumber *number in button.properties[@"keycodes"]) {
         int key = number.intValue;
         if (key > 0) { horizon_control_key(key, pressed); continue; }
         switch (key) {
+            case -1:
+                if (!pressed) {
+                    if (self.inputTextField.isFirstResponder) {
+                        [self.inputTextField resignFirstResponder];
+                    } else {
+                        self.inputTextField.text = @" ";
+                        [self.inputTextField becomeFirstResponder];
+                    }
+                }
+                break;
             case -2: if (pressed) { self.controlsHidden = !self.controlsHidden; self.controlsView.hidden = self.controlsHidden; } break;
             case -3: horizon_control_button(2, pressed); break;
             case -4: horizon_control_button(3, pressed); break;
             case -6: if (pressed) horizon_control_tap(6); break;
             case -7: horizon_control_key(GLFW_KEY_PAGE_UP, pressed); break;
             case -8: horizon_control_key(GLFW_KEY_PAGE_DOWN, pressed); break;
+            case -9: if (!pressed) horizon_control_tap(3); break; // Open Horizon's in-game pause menu.
             default: break;
         }
     }
@@ -172,8 +286,9 @@ void RLMLauncher_embedWinitController(void *rawController) {
         // Its flexible autoresizing then follows Amethyst's gameplay area, not Horizon's
         // detached logical UIWindow/screen geometry.
         gameView.frame = host.touchView.bounds;
-        host.controlsView.frame = host.view.bounds;
+        host.controlsView.frame = getSafeArea(host.view.bounds);
         host.controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        host.controlsView.multipleTouchEnabled = YES;
         [host.view bringSubviewToFront:host.controlsView];
         gameView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         gameView.backgroundColor = UIColor.blackColor;
@@ -200,6 +315,7 @@ void RLMLauncher_returnToLauncher(void) {
             [child.view removeFromSuperview];
             [child removeFromParentViewController];
         }
+        [host.inputTextField resignFirstResponder];
         rlmlGameplayHost = nil;
         rlmlHorizonControlsActive = NO;
         UIWindow *window = UIWindow.mainWindow;
