@@ -103,6 +103,7 @@ add_executable(RLMLauncher
   AppDelegate.m
   CustomControlsViewController.m
   CustomControlsViewController+UndoManager.m
+  DownloadProgressViewController.m
   FileListViewController.m
   LauncherMenuViewController.m
   LauncherNavigationController.m
@@ -115,6 +116,7 @@ add_executable(RLMLauncher
   LauncherProfilesViewController.m
   LauncherSplitViewController.m
   MinecraftOptionUtils.m
+  MinecraftResourceDownloadTask.m
   PickTextField.m
   PLLogOutputView.m
   PLPickerView.m
