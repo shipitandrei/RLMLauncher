@@ -64,6 +64,7 @@ extern UIWindow *mainWindow;
 
 
 - (void)sceneWillResignActive:(UIScene *)scene {
+    RLMLauncher_releaseHostedControls();
     id delegate = [self horizonWinitDelegate];
     if (delegate) ((void (*)(id, SEL, id))objc_msgSend)(delegate, @selector(sceneWillResignActive:), scene);
     // Called when the scene will move from an active state to an inactive state.

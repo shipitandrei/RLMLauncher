@@ -16,12 +16,15 @@ void RLMLauncher_requestAssetImport(void);
 void RLMLauncher_updateAmethystDownloadProgress(uint64_t done, uint64_t total);
 void RLMLauncher_finishAmethystDownloadProgress(void);
 bool RLMLauncher_horizonControlsActive(void);
+void RLMLauncher_refreshHostedPreferences(void);
+void RLMLauncher_releaseHostedControls(void);
 bool RLMLauncher_isGameplayWindowFocused(void);
 void RLMLauncher_embedWinitController(void *controller);
 
 // Native Horizon input API: typed controls plus GLFW-key-compatible input events.
 // Button IDs: 0 jump, 1 sprint, 2 attack, 3 use, 4 players, 5 sneak.
 void horizon_control_stick(float x, float y);
+void horizon_control_scroll(float x, float y);
 void horizon_control_button(uint32_t button, bool down);
 void horizon_control_tap(uint32_t button);
 void horizon_control_key(int32_t keycode, bool down);
