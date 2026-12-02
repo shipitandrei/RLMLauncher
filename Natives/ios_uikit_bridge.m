@@ -731,7 +731,7 @@ void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const 
                 RLMHorizonDownloadTask.textProgress = [NSProgress new];
                 RLMHorizonDownloadTask.textProgress.kind = NSProgressKindFile;
                 RLMHorizonDownloadTask.textProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
-                [RLMHorizonDownloadTask.textProgress setUserInfoObject:@"Downloading Minecraft" forKey:NSProgressLocalizedDescriptionKey];
+                [RLMHorizonDownloadTask.textProgress setUserInfoObject:@"Downloading Minecraft" forKey:@"NSProgressLocalizedDescriptionKey"];
                 RLMHorizonDownloadTask.progress = [NSProgress new];
                 RLMHorizonDownloadTask.fileList = [NSMutableArray arrayWithObject:@"Minecraft game files"];
                 NSProgress *fileProgress = [NSProgress progressWithTotalUnitCount:1000];
@@ -748,9 +748,9 @@ void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const 
             }
             RLMAmethystSetupState = state;
             double fraction = progress >= 0.0 ? MIN(1.0, MAX(0.0, progress)) : 0.0;
-            RLMHorizonDownloadTask.progressList.firstObject.completedUnitCount = (int64_t)llround(fraction * 1000.0);
-            [RLMHorizonDownloadTask.textProgress setUserInfoObject:detail forKey:NSProgressLocalizedAdditionalDescriptionKey];
-            [RLMHorizonDownloadTask.progressList.firstObject setUserInfoObject:detail forKey:NSProgressLocalizedAdditionalDescriptionKey];
+            ((NSProgress *)RLMHorizonDownloadTask.progressList.firstObject).completedUnitCount = (int64_t)llround(fraction * 1000.0);
+            [RLMHorizonDownloadTask.textProgress setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+            [(NSProgress *)RLMHorizonDownloadTask.progressList.firstObject setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
             return;
         }
         if (RLMHorizonDownloadController) {
