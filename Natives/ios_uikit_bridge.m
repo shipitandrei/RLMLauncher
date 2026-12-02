@@ -1,12 +1,27 @@
 #import "AppDelegate.h"
 #import "SceneDelegate.h"
 #import "LauncherSplitViewController.h"
+#import "LauncherNavigationController.h"
 #import "LauncherPreferencesViewController.h"
+#import "CustomControlsViewController.h"
+#import "PLLogOutputView.h"
 #import "LauncherPreferences.h"
-#import "DownloadProgressViewController.h"
-#import "MinecraftResourceDownloadTask.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
+
+@interface AmethystNavigationMenu : NSObject
+@property(nonatomic, readonly) UITableView *menuView;
+@property(nonatomic, readonly) UIScreenEdgePanGestureRecognizer *edgeGesture;
+- (instancetype)initWithOwner:(UIViewController *)owner rootView:(UIView *)rootView touchView:(UIView *)touchView controlsView:(UIView *)controlsView logOutputView:(PLLogOutputView *)logOutputView;
+- (void)setup;
+- (void)closeMenu;
+- (void)invalidate;
+- (void)viewWillTransitionToSize:(CGRect)frame;
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures;
+- (BOOL)prefersHomeIndicatorAutoHidden;
+- (BOOL)prefersStatusBarHidden;
+- (void)actionForceClose;
+@end
 #import "utils.h"
 #import "PLProfiles.h"
 #import "customcontrols/ControlLayout.h"
@@ -55,8 +70,12 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 @end
 
 @interface RLMSurfaceHostViewController : UIViewController <UITextFieldDelegate, UIGestureRecognizerDelegate>
+@property(nonatomic) UIView *gameRootView;
 @property(nonatomic) UIView *touchView;
 @property(nonatomic) UIView *surfaceView;
+@property(nonatomic) UIView *launcherCoverView;
+@property(nonatomic, strong) AmethystNavigationMenu *amethystNavigationMenu;
+@property(nonatomic, strong) PLLogOutputView *hostedLogOutputView;
 @property(nonatomic) UIScreenEdgePanGestureRecognizer *edgeGesture;
 @property(nonatomic) ControlLayout *controlsView;
 @property(nonatomic) BOOL controlsHidden;
@@ -73,12 +92,14 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 - (void)performControl:(ControlButton *)button pressed:(BOOL)pressed;
 - (void)refreshPreferences;
 - (void)releaseAllControls;
+- (void)didSelectMenuItem:(int)item;
 - (void)setControlsHidden:(BOOL)hidden;
+- (void)applyHostedControlVisibility;
+- (void)configureHostedControls;
 - (BOOL)isHideControlsButton:(UIView *)view;
 @end
 
 static __weak RLMSurfaceHostViewController *RLMActiveSurfaceHost;
-static NSProgress *RLMAmethystDownloadProgress;
 static UIAlertController *RLMAmethystSetupAlert;
 static volatile int32_t RLMAmethystSetupAction = 0;
 static int32_t RLMAmethystSetupState = -1;
@@ -86,52 +107,29 @@ static NSString *RLMAmethystSetupFormFirst;
 static NSString *RLMAmethystSetupFormSecond;
 static NSString *RLMAmethystSetupFormThird;
 static volatile int32_t RLMAmethystSetupFormReady;
-static MinecraftResourceDownloadTask *RLMHorizonDownloadTask;
-static DownloadProgressViewController *RLMHorizonDownloadController;
-static char RLMControlOriginalHiddenKey;
 
 @implementation RLMSurfaceHostViewController
 - (instancetype)initWithMetadata:(NSDictionary *)metadata {
     self = [self init];
     if (self) {
+        _gameRootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width + 30.0, self.view.bounds.size.height)];
+        _gameRootView.autoresizingMask = UIViewAutoresizingFlexibleHeight;
+        [self.view addSubview:_gameRootView];
         _touchView = [[UIView alloc] initWithFrame:self.view.bounds];
         _touchView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _touchView.multipleTouchEnabled = YES;
         self.view.multipleTouchEnabled = YES;
-        [self.view addSubview:_touchView];
+        [_gameRootView addSubview:_touchView];
         _surfaceView = [[UIView alloc] initWithFrame:self.view.bounds];
         _surfaceView.hidden = YES;
-        _edgeGesture = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(handleRightEdgeSettings:)];
-        _edgeGesture.edges = UIRectEdgeRight;
-        _edgeGesture.delegate = self;
-        // Once the right-edge swipe is recognized, keep it out of Horizon's touch stream.
-        // Otherwise the same finger can both rotate the camera and open a modal controller.
-        _edgeGesture.cancelsTouchesInView = YES;
-        _edgeGesture.allowedTouchTypes = @[@(UITouchTypeDirect)];
-        // Attach to the actual gameplay surface. A recognizer on the host controller's
-        // outer view was being bypassed/competed with by the embedded Winit child view.
-        [_touchView addGestureRecognizer:_edgeGesture];
         _controlsView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.bounds)];
         _controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _controlsView.multipleTouchEnabled = YES;
         NSString *controlFile = [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"];
         [_controlsView loadControlFile:controlFile];
         _swipeableButtons = [NSMutableArray array];
-        for (ControlButton *button in _controlsView.subviews) {
-            button.multipleTouchEnabled = YES;
-            button.canBeHidden = YES;
-            [button addTarget:self action:@selector(controlDown:) forControlEvents:UIControlEventTouchDown];
-            [button addTarget:self action:@selector(controlUpInside:) forControlEvents:UIControlEventTouchUpInside];
-            [button addTarget:self action:@selector(controlUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
-            [button addTarget:self action:@selector(controlCancelled:) forControlEvents:UIControlEventTouchCancel];
-            if ([button.properties[@"isSwipeable"] boolValue]) {
-                UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(controlSwipe:)];
-                pan.delegate = self;
-                [button addGestureRecognizer:pan];
-                [_swipeableButtons addObject:button];
-            }
-        }
-        [self.view addSubview:_controlsView];
+        [_gameRootView addSubview:_controlsView];
+        [self configureHostedControls];
         RLMActiveSurfaceHost = self;
 
         // Keep Amethyst's legacy keyboard control working in the hosted view. The field stays
@@ -149,7 +147,17 @@ static char RLMControlOriginalHiddenKey;
         _inputTextField.smartDashesType = UITextSmartDashesTypeNo;
         _inputTextField.textContentType = nil;
         _inputTextField.returnKeyType = UIReturnKeyDone;
-        [self.view addSubview:_inputTextField];
+        [_gameRootView addSubview:_inputTextField];
+
+        _hostedLogOutputView = [[PLLogOutputView alloc] initWithFrame:self.view.frame];
+        _hostedLogOutputView.navController.additionalSafeAreaInsets = self.view.safeAreaInsets;
+        [self addChildViewController:_hostedLogOutputView.navController];
+        [_gameRootView addSubview:_hostedLogOutputView.navController.view];
+        [_hostedLogOutputView.navController didMoveToParentViewController:self];
+        _amethystNavigationMenu = [[AmethystNavigationMenu alloc] initWithOwner:self rootView:self.gameRootView touchView:self.touchView controlsView:self.controlsView logOutputView:self.hostedLogOutputView];
+        [_amethystNavigationMenu setup];
+        _edgeGesture = _amethystNavigationMenu.edgeGesture;
+        _edgeGesture.cancelsTouchesInView = YES;
         [self refreshPreferences];
     }
     return self;
@@ -165,29 +173,89 @@ static char RLMControlOriginalHiddenKey;
     return NO;
 }
 
-- (void)handleRightEdgeSettings:(UIScreenEdgePanGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded) return;
-    CGPoint translation = [gesture translationInView:self.touchView];
-    CGPoint velocity = [gesture velocityInView:self.touchView];
-    // Right-edge gestures travel inward (negative X). Require a deliberate swipe, but
-    // don't depend solely on a large translation which can be truncated on fast swipes.
-    if (translation.x > -35.0 && velocity.x > -250.0) return;
-    UIViewController *presented = self.presentedViewController;
-    if (presented != nil) return;
-
-    [self releaseAllControls];
-    [self.inputTextField resignFirstResponder];
-    LauncherPreferencesViewController *settings = [[LauncherPreferencesViewController alloc] init];
-    settings.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeHostedSettings:)];
-    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
-    navigation.modalPresentationStyle = UIModalPresentationFullScreen;
-    [self presentViewController:navigation animated:YES completion:nil];
+- (void)didSelectMenuItem:(int)item {
+    switch (item) {
+        case 0: [self.amethystNavigationMenu actionForceClose]; break;
+        case 1: [self.hostedLogOutputView actionToggleLogOutput]; break;
+        case 2: {
+            [self.amethystNavigationMenu closeMenu];
+            [self.controlsView removeAllButtons];
+            CustomControlsViewController *editor = [[CustomControlsViewController alloc] init];
+            editor.modalPresentationStyle = UIModalPresentationOverFullScreen;
+            editor.setDefaultCtrl = ^(NSString *name) {
+                if (PLProfiles.current.selectedProfile[@"defaultTouchCtrl"]) PLProfiles.current.selectedProfile[@"defaultTouchCtrl"] = name;
+                else setPrefObject(@"control.default_ctrl", name);
+            };
+            editor.getDefaultCtrl = ^{ return [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"]; };
+            [self presentViewController:editor animated:NO completion:nil];
+            break;
+        }
+        case 3: {
+            [self.amethystNavigationMenu closeMenu];
+            LauncherPreferencesViewController *settings = [[LauncherPreferencesViewController alloc] init];
+            settings.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeHostedSettings:)];
+            UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
+            navigation.modalPresentationStyle = UIModalPresentationFullScreen;
+            [self presentViewController:navigation animated:YES completion:nil];
+            break;
+        }
+    }
 }
 
-- (void)closeHostedSettings:(id)sender {
-    (void)sender;
-    [self dismissViewControllerAnimated:YES completion:nil];
+- (void)closeHostedSettings:(id)sender { (void)sender; [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (void)configureHostedControls {
+    [self.swipeableButtons removeAllObjects];
+    for (UIView *view in self.controlsView.subviews) {
+        if (![view isKindOfClass:ControlButton.class]) continue;
+        ControlButton *button = (ControlButton *)view;
+        button.multipleTouchEnabled = YES;
+
+        // Match Amethyst's own special-control policy: Hide GUI (-2) and Virtual
+        // Mouse (-5) must remain available while ordinary controls are hidden.
+        button.canBeHidden = YES;
+        NSArray *keycodes = [button.properties[@"keycodes"] isKindOfClass:NSArray.class] ? button.properties[@"keycodes"] : @[];
+        for (NSNumber *keycode in keycodes) {
+            if (keycode.intValue == -2 || keycode.intValue == -5) {
+                button.canBeHidden = NO;
+                break;
+            }
+        }
+
+        // Reconfiguration must not accumulate duplicate target/action registrations.
+        [button removeTarget:self action:@selector(controlDown:) forControlEvents:UIControlEventTouchDown];
+        [button removeTarget:self action:@selector(controlUpInside:) forControlEvents:UIControlEventTouchUpInside];
+        [button removeTarget:self action:@selector(controlUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
+        [button removeTarget:self action:@selector(controlCancelled:) forControlEvents:UIControlEventTouchCancel];
+        [button addTarget:self action:@selector(controlDown:) forControlEvents:UIControlEventTouchDown];
+        [button addTarget:self action:@selector(controlUpInside:) forControlEvents:UIControlEventTouchUpInside];
+        [button addTarget:self action:@selector(controlUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
+        [button addTarget:self action:@selector(controlCancelled:) forControlEvents:UIControlEventTouchCancel];
+
+        if ([button.properties[@"isSwipeable"] boolValue]) {
+            UIPanGestureRecognizer *pan = nil;
+            for (UIGestureRecognizer *recognizer in button.gestureRecognizers) {
+                if ([recognizer isKindOfClass:UIPanGestureRecognizer.class] && recognizer.delegate == self) {
+                    pan = (UIPanGestureRecognizer *)recognizer;
+                    break;
+                }
+            }
+            if (!pan) {
+                pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(controlSwipe:)];
+                pan.delegate = self;
+                [button addGestureRecognizer:pan];
+            }
+            [self.swipeableButtons addObject:button];
+        }
+    }
+    [self applyHostedControlVisibility];
+}
+
+- (void)loadCustomControls {
+    NSString *controlFile = [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"];
+    [self.controlsView loadControlFile:controlFile];
+    [self configureHostedControls];
+    [self refreshPreferences];
 }
 
 // ControlButton's legacy pass-through mode forwards touches to currentVC(). In the hosted
@@ -223,22 +291,31 @@ static char RLMControlOriginalHiddenKey;
     return NO;
 }
 
-- (void)setControlsHidden:(BOOL)hidden {
-    if (self.controlsHidden == hidden) return;
-    self.controlsHidden = hidden;
+- (void)applyHostedControlVisibility {
+    // This deliberately mirrors SurfaceViewController.updateControlHiddenState:
+    // sub-buttons are siblings in ControlLayout, but their visibility is owned by
+    // their parent drawer. Do not independently unhide them after drawer restore.
     for (UIView *view in self.controlsView.subviews) {
-        if (hidden) {
-            objc_setAssociatedObject(view, &RLMControlOriginalHiddenKey, @(view.hidden),
-                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            // Keep the control that toggles visibility alive as the restoration affordance.
-            if (![self isHideControlsButton:view]) view.hidden = YES;
-        } else {
-            NSNumber *previous = objc_getAssociatedObject(view, &RLMControlOriginalHiddenKey);
-            if (previous) view.hidden = previous.boolValue;
-            objc_setAssociatedObject(view, &RLMControlOriginalHiddenKey, nil,
-                                     OBJC_ASSOCIATION_ASSIGN);
+        if (![view isKindOfClass:ControlButton.class]) continue;
+        ControlButton *button = (ControlButton *)view;
+        if (!button.canBeHidden) continue;
+
+        BOOL hidden = self.controlsHidden || !button.displayInGame;
+        if (!hidden && [button isKindOfClass:ControlSubButton.class]) {
+            // ControlDrawer.restoreButtonVisibility owns this child's visible state.
+            continue;
+        }
+
+        button.hidden = hidden;
+        if (!hidden && [button isKindOfClass:ControlDrawer.class]) {
+            [(ControlDrawer *)button restoreButtonVisibility];
         }
     }
+}
+
+- (void)setControlsHidden:(BOOL)hidden {
+    self.controlsHidden = hidden;
+    [self applyHostedControlVisibility];
 }
 
 - (void)releaseAllControls {
@@ -268,17 +345,21 @@ static char RLMControlOriginalHiddenKey;
     horizon_control_stick(0.0f, 0.0f);
 }
 
-- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
-    return UIRectEdgeBottom | UIRectEdgeRight;
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        CGRect frame = self.view.frame;
+        frame.size = size;
+        self.gameRootView.frame = CGRectMake(0, 0, size.width + 30.0, size.height);
+        self.touchView.frame = CGRectMake(0, 0, size.width, size.height);
+        [self.amethystNavigationMenu viewWillTransitionToSize:frame];
+        self.controlsView.frame = getSafeArea(self.view.bounds);
+    } completion:nil];
 }
 
-- (BOOL)prefersHomeIndicatorAutoHidden {
-    return getPrefBool(@"debug.debug_hide_home_indicator");
-}
-
-- (BOOL)prefersStatusBarHidden {
-    return YES;
-}
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return [self.amethystNavigationMenu preferredScreenEdgesDeferringSystemGestures]; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return [self.amethystNavigationMenu prefersHomeIndicatorAutoHidden]; }
+- (BOOL)prefersStatusBarHidden { return [self.amethystNavigationMenu prefersStatusBarHidden]; }
 
 - (void)refreshPreferences {
     self.inputTextField.autocorrectionType = getPrefBool(@"debug.debug_auto_correction")
@@ -453,7 +534,8 @@ void RLMLauncher_releaseHostedControls(void) {
 }
 
 bool RLMLauncher_isGameplayWindowFocused(void) {
-    return UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+    return rlmlHorizonControlsActive &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
         UIWindow.mainWindow.isKeyWindow;
 }
 
@@ -478,20 +560,75 @@ void showDialog(NSString *title, NSString *message) {
 void CallbackBridge_pauseGameIfNeed(void) {
 }
 
+static LauncherNavigationController *RLMFindLauncherNavigationController(UIViewController *controller) {
+    if ([controller isKindOfClass:LauncherNavigationController.class]) return (LauncherNavigationController *)controller;
+    for (UIViewController *child in controller.childViewControllers) {
+        LauncherNavigationController *found = RLMFindLauncherNavigationController(child);
+        if (found) return found;
+    }
+    if (controller.presentedViewController) return RLMFindLauncherNavigationController(controller.presentedViewController);
+    return nil;
+}
+
 void UIKit_launchMinecraftSurfaceVC(UIWindow *window, NSDictionary *metadata) {
     if (!window) window = UIWindow.mainWindow;
     if (!window) return;
     NSMutableDictionary *hostMetadata = [metadata mutableCopy] ?: [NSMutableDictionary dictionary];
     hostMetadata[@"engine"] = @"horizon";
+    LauncherNavigationController *navigation = RLMFindLauncherNavigationController(window.rootViewController);
+    if (!navigation) {
+        showDialog(@"RLMLauncher could not launch", @"Amethyst's navigation controller is unavailable.");
+        return;
+    }
+    UIViewController *launcherController = navigation.topViewController;
+    if (!launcherController) {
+        showDialog(@"RLMLauncher could not launch", @"Amethyst's active launcher screen is unavailable.");
+        return;
+    }
     RLMSurfaceHostViewController *host = [[RLMSurfaceHostViewController alloc] initWithMetadata:hostMetadata];
     rlmlGameplayHost = host;
-    window.rootViewController = host;
+    // Keep Amethyst's current screen on top while Horizon downloads and prepares files.
+    // The live Winit host is attached behind it so the engine can initialise its surface.
+    [launcherController addChildViewController:host];
+    host.view.frame = launcherController.view.bounds;
+    host.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    host.view.userInteractionEnabled = NO;
+    host.controlsView.hidden = YES;
+    [launcherController.view insertSubview:host.view atIndex:0];
+    // Keep the Metal surface attached and drawable, but mask it behind Amethyst's
+    // own screen until setup reaches Done. The cover passes touches through.
+    host.launcherCoverView = [[UIView alloc] initWithFrame:launcherController.view.bounds];
+    host.launcherCoverView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    host.launcherCoverView.backgroundColor = launcherController.view.backgroundColor ?: UIColor.blackColor;
+    host.launcherCoverView.userInteractionEnabled = NO;
+    [launcherController.view insertSubview:host.launcherCoverView aboveSubview:host.view];
+    [host didMoveToParentViewController:launcherController];
     [window makeKeyAndVisible];
     if (horizon_launch_game) {
         horizon_launch_game();
     } else {
         showDialog(@"RLMLauncher", @"The game engine is not available yet.");
     }
+}
+
+void RLMLauncher_showHostedGameplay(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        RLMSurfaceHostViewController *host = rlmlGameplayHost;
+        UIViewController *parent = host.parentViewController;
+        if (!host || !parent || rlmlHorizonControlsActive) return;
+        [host.launcherCoverView removeFromSuperview];
+        host.launcherCoverView = nil;
+        [parent.view bringSubviewToFront:host.view];
+        host.view.userInteractionEnabled = YES;
+        host.controlsView.hidden = NO;
+        [host refreshPreferences];
+        LauncherNavigationController *navigation = RLMFindLauncherNavigationController(UIWindow.mainWindow.rootViewController);
+        [navigation setNavigationBarHidden:YES animated:NO];
+        [navigation setToolbarHidden:YES animated:NO];
+        rlmlHorizonControlsActive = YES;
+        UIViewController *winitController = host.childViewControllers.lastObject;
+        [winitController.view becomeFirstResponder];
+    });
 }
 
 void UIKit_returnToSplitView(void) {
@@ -552,7 +689,8 @@ void RLMLauncher_embedWinitController(void *rawController) {
             // Keep Amethyst's right-edge navigation gesture; Winit owns gameplay touch input.
             if (gesture != host.edgeGesture) gesture.enabled = NO;
         }
-        rlmlHorizonControlsActive = YES;
+        // Keep launcher preferences in launcher mode until Step::Done promotes the host.
+        rlmlHorizonControlsActive = NO;
     };
     if (NSThread.isMainThread) embed();
     else dispatch_sync(dispatch_get_main_queue(), embed);
@@ -564,17 +702,30 @@ void RLMLauncher_returnToLauncher(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         RLMSurfaceHostViewController *host = rlmlGameplayHost;
         [host releaseAllControls];
+        [host.amethystNavigationMenu invalidate];
+        rlmlHorizonControlsActive = NO;
+        host.controlsView.hidden = YES;
         UIViewController *child = host.childViewControllers.lastObject;
+        [child.view resignFirstResponder];
         if (child) {
             [child willMoveToParentViewController:nil];
             [child.view removeFromSuperview];
             [child removeFromParentViewController];
         }
         [host.inputTextField resignFirstResponder];
+        [host.launcherCoverView removeFromSuperview];
+        host.launcherCoverView = nil;
+        [host willMoveToParentViewController:nil];
+        [host.view removeFromSuperview];
+        [host removeFromParentViewController];
         rlmlGameplayHost = nil;
         rlmlHorizonControlsActive = NO;
         UIWindow *window = UIWindow.mainWindow;
-        if (window) {
+        LauncherNavigationController *navigation = RLMFindLauncherNavigationController(window.rootViewController);
+        if (navigation) {
+            [navigation setNavigationBarHidden:NO animated:NO];
+            [navigation setToolbarHidden:NO animated:NO];
+        } else if (window) {
             window.rootViewController = [[LauncherSplitViewController alloc]
                 initWithStyle:UISplitViewControllerStyleDoubleColumn];
             [window makeKeyAndVisible];
@@ -723,47 +874,34 @@ void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const 
     if (state == 2 && progress >= 0.0) detail = [detail stringByAppendingFormat:@"\n%.0f%%", MIN(100.0, MAX(0.0, progress * 100.0))];
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *root = UIWindow.mainWindow.rootViewController;
-        if (state == 2) {
-            UIViewController *presenter = root;
-            while (presenter.presentedViewController) presenter = presenter.presentedViewController;
-            if (!RLMHorizonDownloadController) {
-                RLMHorizonDownloadTask = [MinecraftResourceDownloadTask new];
-                RLMHorizonDownloadTask.textProgress = [NSProgress new];
-                RLMHorizonDownloadTask.textProgress.kind = NSProgressKindFile;
-                RLMHorizonDownloadTask.textProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
-                [RLMHorizonDownloadTask.textProgress setUserInfoObject:@"Downloading Minecraft" forKey:@"NSProgressLocalizedDescriptionKey"];
-                RLMHorizonDownloadTask.progress = [NSProgress new];
-                RLMHorizonDownloadTask.fileList = [NSMutableArray arrayWithObject:@"Minecraft game files"];
-                NSProgress *fileProgress = [NSProgress progressWithTotalUnitCount:1000];
-                fileProgress.kind = NSProgressKindFile;
-                fileProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
-                RLMHorizonDownloadTask.progressList = [NSMutableArray arrayWithObject:fileProgress];
-                RLMHorizonDownloadTask.textProgress.totalUnitCount = 1000;
-                [RLMHorizonDownloadTask.textProgress addChild:fileProgress withPendingUnitCount:1000];
-                RLMHorizonDownloadController = [[DownloadProgressViewController alloc] initWithTask:RLMHorizonDownloadTask];
-                UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:RLMHorizonDownloadController];
-                navigation.modalPresentationStyle = UIModalPresentationFullScreen;
-                if (RLMAmethystSetupAlert) { [RLMAmethystSetupAlert dismissViewControllerAnimated:NO completion:nil]; RLMAmethystSetupAlert = nil; }
-                if (presenter && !presenter.isBeingDismissed) [presenter presentViewController:navigation animated:YES completion:nil];
+        // Downloading and preparing are non-modal Amethyst operations. Their progress is
+        // published through RLMLauncher_updateAmethystDownloadProgress; never present
+        // Horizon's setup screen or a second full-screen download controller here.
+        if (state == 5) {
+            if (RLMAmethystSetupAlert) {
+                [RLMAmethystSetupAlert dismissViewControllerAnimated:NO completion:nil];
+                RLMAmethystSetupAlert = nil;
             }
             RLMAmethystSetupState = state;
-            double fraction = progress >= 0.0 ? MIN(1.0, MAX(0.0, progress)) : 0.0;
-            ((NSProgress *)RLMHorizonDownloadTask.progressList.firstObject).completedUnitCount = (int64_t)llround(fraction * 1000.0);
-            [RLMHorizonDownloadTask.textProgress setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
-            [(NSProgress *)RLMHorizonDownloadTask.progressList.firstObject setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+            RLMLauncher_showHostedGameplay();
             return;
         }
-        if (RLMHorizonDownloadController) {
-            [RLMHorizonDownloadController.navigationController dismissViewControllerAnimated:YES completion:nil];
-            RLMHorizonDownloadController = nil;
-            RLMHorizonDownloadTask = nil;
+        if (state == 2 || state == 3) {
+            if (RLMAmethystSetupAlert) {
+                [RLMAmethystSetupAlert dismissViewControllerAnimated:NO completion:nil];
+                RLMAmethystSetupAlert = nil;
+            }
+            LauncherNavigationController *navigation = RLMFindLauncherNavigationController(root);
+            if (state == 3) [navigation updateHostedDownloadStatus:title detail:detail];
+            RLMAmethystSetupState = state;
+            return;
         }
         if (state == RLMAmethystSetupState && RLMAmethystSetupAlert) {
             RLMAmethystSetupAlert.message = detail;
             return;
         }
         RLMAmethystSetupState = state;
-        if (state == 0 || state == 5) {
+        if (state == 0) {
             if (RLMAmethystSetupAlert) [RLMAmethystSetupAlert dismissViewControllerAnimated:YES completion:nil];
             RLMAmethystSetupAlert = nil;
             return;
@@ -890,20 +1028,13 @@ void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const 
 
 void RLMLauncher_updateAmethystDownloadProgress(uint64_t done, uint64_t total) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!RLMAmethystDownloadProgress) {
-            RLMAmethystDownloadProgress = [NSProgress progressWithTotalUnitCount:(total ? (int64_t)total : -1)];
-            RLMAmethystDownloadProgress.kind = NSProgressKindFile;
-            RLMAmethystDownloadProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
-        }
-        RLMAmethystDownloadProgress.totalUnitCount = total ? (int64_t)total : -1;
-        RLMAmethystDownloadProgress.completedUnitCount = (int64_t)done;
+        LauncherNavigationController *navigation = RLMFindLauncherNavigationController(UIWindow.mainWindow.rootViewController);
+        [navigation updateHostedDownloadProgress:done total:total];
     });
 }
 void RLMLauncher_finishAmethystDownloadProgress(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (RLMAmethystDownloadProgress) {
-            RLMAmethystDownloadProgress.completedUnitCount = RLMAmethystDownloadProgress.totalUnitCount;
-            RLMAmethystDownloadProgress = nil;
-        }
+        LauncherNavigationController *navigation = RLMFindLauncherNavigationController(UIWindow.mainWindow.rootViewController);
+        [navigation finishHostedDownloadProgress];
     });
 }

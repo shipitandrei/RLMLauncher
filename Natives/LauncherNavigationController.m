@@ -2,6 +2,8 @@
 #import "AFNetworking.h"
 #import "authenticator/BaseAuthenticator.h"
 #import "CustomControlsViewController.h"
+#import "DownloadProgressViewController.h"
+#import "MinecraftResourceDownloadTask.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -31,6 +33,10 @@
 @property(nonatomic) NSInteger horizonLaunchPollAttempts;
 @property(nonatomic, copy) NSDictionary *horizonLaunchExpectedAccount;
 @property(nonatomic) BOOL horizonLaunchExpectedEly;
+@property(nonatomic, strong) MinecraftResourceDownloadTask *hostedDownloadTask;
+@property(nonatomic, strong) UINavigationController *hostedProgressVC;
+@property(nonatomic) uint64_t hostedLastBytes;
+@property(nonatomic, strong) NSDate *hostedLastSampleDate;
 
 @end
 
@@ -113,7 +119,8 @@
     self.progressText.autoresizingMask = AUTORESIZE_MASKS;
     self.progressText.font = [self.progressText.font fontWithSize:16];
     self.progressText.textAlignment = NSTextAlignmentCenter;
-    self.progressText.userInteractionEnabled = NO;
+    self.progressText.userInteractionEnabled = YES;
+    [self.progressText addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showHostedDownloadDetails:)]];
     
     if(hasLiquidGlass) {
         [textFieldContainer addSubview:self.progressText];
@@ -127,8 +134,9 @@
 
 - (void)setViewControllers:(NSArray<UIViewController *> *)viewControllers animated:(BOOL)animated {
     [super setViewControllers:viewControllers animated:animated];
-    if (!viewControllers.firstObject.toolbarItems && self.globalToolbarItems) {
-        viewControllers.firstObject.toolbarItems = self.globalToolbarItems;
+    UIViewController *topController = viewControllers.lastObject;
+    if (!topController.toolbarItems && self.globalToolbarItems) {
+        topController.toolbarItems = self.globalToolbarItems;
     }
 }
 
@@ -274,8 +282,151 @@
 }
 
 - (void)performInstallOrShowDetails:(id)sender {
-    (void)sender;
+    if (self.hostedDownloadTask) {
+        [self showHostedDownloadDetails:sender];
+        return;
+    }
     [self launchMinecraft:nil];
+}
+
+- (void)showHostedDownloadDetails:(id)sender {
+    (void)sender;
+    if (!self.hostedDownloadTask || (self.presentedViewController && self.presentedViewController != self.hostedProgressVC) || self.presentedViewController == self.hostedProgressVC || self.hostedProgressVC.isBeingPresented) return;
+    if (!self.hostedProgressVC) {
+        DownloadProgressViewController *details = [[DownloadProgressViewController alloc] initWithTask:self.hostedDownloadTask];
+        self.hostedProgressVC = [[UINavigationController alloc] initWithRootViewController:details];
+        // The full download screen is intentionally opened only after the user taps
+        // Amethyst's existing progress pill. Closing it never cancels the download.
+        self.hostedProgressVC.modalPresentationStyle = UIModalPresentationFullScreen;
+    }
+    [self presentViewController:self.hostedProgressVC animated:YES completion:nil];
+}
+
+- (void)updateHostedDownloadProgress:(uint64_t)done total:(uint64_t)total {
+    if (!self.hostedDownloadTask) {
+        MinecraftResourceDownloadTask *task = [MinecraftResourceDownloadTask new];
+        task.progress = [NSProgress new];
+        task.textProgress = [NSProgress new];
+        task.progress.kind = NSProgressKindFile;
+        task.progress.fileOperationKind = NSProgressFileOperationKindDownloading;
+        task.textProgress.kind = NSProgressKindFile;
+        task.textProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
+        task.fileList = [NSMutableArray arrayWithObject:@"Minecraft game files"];
+        NSProgress *fileProgress = [NSProgress new];
+        fileProgress.kind = NSProgressKindFile;
+        fileProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
+        task.progressList = [NSMutableArray arrayWithObject:fileProgress];
+        self.hostedDownloadTask = task;
+        self.hostedLastBytes = 0;
+        self.hostedLastSampleDate = [NSDate date];
+        [task.textProgress setUserInfoObject:@"Downloading files…" forKey:@"NSProgressLocalizedDescriptionKey"];
+        self.progressViewMain.hidden = NO;
+        self.progressText.hidden = NO;
+        self.progressViewMain.observedProgress = task.progress;
+        if (self.buttonInstall) {
+            [self.buttonInstall setTitle:@"Details" forState:UIControlStateNormal];
+            self.buttonInstall.enabled = YES;
+        }
+        if (self.buttonInstallItem) {
+            self.buttonInstallItem.title = @"Details";
+            self.buttonInstallItem.enabled = YES;
+        }
+        UIApplication.sharedApplication.idleTimerDisabled = YES;
+    }
+
+    NSProgress *overall = self.hostedDownloadTask.progress;
+    NSProgress *file = (NSProgress *)self.hostedDownloadTask.progressList.firstObject;
+    int64_t safeTotal = total > 0 ? (int64_t)MIN(total, (uint64_t)INT64_MAX) : -1;
+    int64_t safeDone = (int64_t)MIN(done, (uint64_t)INT64_MAX);
+    overall.totalUnitCount = safeTotal;
+    int64_t boundedDone = safeTotal > 0 ? MIN(safeDone, safeTotal) : safeDone;
+    overall.completedUnitCount = boundedDone;
+    file.totalUnitCount = safeTotal;
+    file.completedUnitCount = boundedDone;
+    self.hostedDownloadTask.textProgress.totalUnitCount = safeTotal;
+    self.hostedDownloadTask.textProgress.completedUnitCount = boundedDone;
+
+    NSDate *now = [NSDate date];
+    NSTimeInterval elapsed = [now timeIntervalSinceDate:self.hostedLastSampleDate ?: now];
+    if (done < self.hostedLastBytes || total == 0) {
+        overall.throughput = nil;
+        file.throughput = nil;
+        self.hostedDownloadTask.textProgress.throughput = nil;
+        overall.estimatedTimeRemaining = nil;
+        file.estimatedTimeRemaining = nil;
+        self.hostedDownloadTask.textProgress.estimatedTimeRemaining = nil;
+        self.hostedLastBytes = done;
+        self.hostedLastSampleDate = now;
+    } else if (elapsed >= 0.5) {
+        double throughput = (double)(done - self.hostedLastBytes) / MAX(elapsed, 0.001);
+        if (throughput > 0.0) {
+            NSNumber *speed = @(throughput);
+            NSNumber *remaining = total > done ? @((double)(total - done) / throughput) : @0;
+            overall.throughput = speed;
+            file.throughput = speed;
+            self.hostedDownloadTask.textProgress.throughput = speed;
+            overall.estimatedTimeRemaining = remaining;
+            file.estimatedTimeRemaining = remaining;
+            self.hostedDownloadTask.textProgress.estimatedTimeRemaining = remaining;
+        }
+        self.hostedLastBytes = done;
+        self.hostedLastSampleDate = now;
+    }
+    self.progressText.text = self.hostedDownloadTask.textProgress.localizedAdditionalDescription;
+}
+
+- (void)updateHostedDownloadStatus:(NSString *)title detail:(NSString *)detail {
+    if (!self.hostedDownloadTask) {
+        self.hostedDownloadTask = [MinecraftResourceDownloadTask new];
+        self.hostedDownloadTask.progress = [NSProgress new];
+        self.hostedDownloadTask.textProgress = [NSProgress new];
+        self.hostedDownloadTask.fileList = [NSMutableArray arrayWithObject:@"Minecraft game files"];
+        NSProgress *fileProgress = [NSProgress new];
+        fileProgress.kind = NSProgressKindFile;
+        fileProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
+        self.hostedDownloadTask.progressList = [NSMutableArray arrayWithObject:fileProgress];
+        self.hostedDownloadTask.progress.kind = NSProgressKindFile;
+        self.hostedDownloadTask.progress.fileOperationKind = NSProgressFileOperationKindDownloading;
+        self.hostedDownloadTask.textProgress.kind = NSProgressKindFile;
+        self.hostedDownloadTask.textProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
+        self.hostedDownloadTask.progress.totalUnitCount = -1;
+        self.hostedDownloadTask.textProgress.totalUnitCount = -1;
+        self.progressViewMain.hidden = NO;
+        self.progressText.hidden = NO;
+        self.progressViewMain.observedProgress = self.hostedDownloadTask.progress;
+    }
+    self.hostedDownloadTask.progress.totalUnitCount = -1;
+    self.hostedDownloadTask.progress.completedUnitCount = 0;
+    self.hostedDownloadTask.textProgress.totalUnitCount = -1;
+    self.hostedDownloadTask.textProgress.completedUnitCount = 0;
+    for (NSProgress *fileProgress in self.hostedDownloadTask.progressList) {
+        fileProgress.totalUnitCount = -1;
+        fileProgress.completedUnitCount = 0;
+        [fileProgress setUserInfoObject:(detail ?: @"Preparing game files…") forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+    }
+    [self.hostedDownloadTask.textProgress setUserInfoObject:(title ?: @"Preparing Minecraft") forKey:@"NSProgressLocalizedDescriptionKey"];
+    [self.hostedDownloadTask.textProgress setUserInfoObject:(detail ?: @"Preparing game files…") forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+    self.progressText.text = self.hostedDownloadTask.textProgress.localizedAdditionalDescription;
+    if (self.buttonInstall) [self.buttonInstall setTitle:@"Details" forState:UIControlStateNormal];
+    if (self.buttonInstallItem) self.buttonInstallItem.title = @"Details";
+}
+
+- (void)finishHostedDownloadProgress {
+    if (!self.hostedDownloadTask) return;
+    if (self.hostedDownloadTask.progress.totalUnitCount > 0)
+        self.hostedDownloadTask.progress.completedUnitCount = self.hostedDownloadTask.progress.totalUnitCount;
+    if (self.hostedDownloadTask.textProgress.totalUnitCount > 0)
+        self.hostedDownloadTask.textProgress.completedUnitCount = self.hostedDownloadTask.textProgress.totalUnitCount;
+    [self.hostedProgressVC dismissViewControllerAnimated:NO completion:nil];
+    self.hostedProgressVC = nil;
+    self.hostedDownloadTask = nil;
+    self.hostedLastSampleDate = nil;
+    self.progressViewMain.observedProgress = nil;
+    self.progressViewMain.hidden = YES;
+    self.progressText.text = nil;
+    if (self.buttonInstall) [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
+    if (self.buttonInstallItem) self.buttonInstallItem.title = localize(@"Play", nil);
+    UIApplication.sharedApplication.idleTimerDisabled = NO;
 }
 
 #pragma mark - UIPopoverPresentationControllerDelegate

@@ -114,7 +114,6 @@ static GameSurfaceView* pojavWindow;
 
     self.ctrlView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.frame)];
 
-    [self performSelector:@selector(initCategory_Navigation)];
     
     self.surfaceView = [[GameSurfaceView alloc] initWithFrame:self.view.frame];
     self.surfaceView.layer.contentsScale = screenScale * resolutionScale;
@@ -130,7 +129,6 @@ static GameSurfaceView* pojavWindow;
     [self.rootView addSubview:self.touchView];
     [self.rootView addSubview:self.ctrlView];
 
-    [self performSelector:@selector(setupCategory_Navigation)];
 
     
     UIHoverGestureRecognizer *hoverGesture = [[NSClassFromString(@"UIHoverGestureRecognizer") alloc] initWithTarget:self action:@selector(surfaceOnHover:)];
@@ -270,6 +268,8 @@ static GameSurfaceView* pojavWindow;
     [self.rootView addSubview:self.inputTextField];
 
     [self performSelector:@selector(initCategory_LogView)];
+    [self performSelector:@selector(initCategory_Navigation)];
+    [self performSelector:@selector(setupCategory_Navigation)];
 
     // [self setPreferredFramesPerSecond:1000];
     [self updateJetsamControl];

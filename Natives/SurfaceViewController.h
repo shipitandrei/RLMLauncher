@@ -4,6 +4,8 @@
 #import "customcontrols/ControlLayout.h"
 #import "PLLogOutputView.h"
 
+@class AmethystNavigationMenu;
+
 // The removed Java-era view has no header in this integration; the type is only used as a
 // pointer in this interface.
 @class GameSurfaceView;
@@ -39,6 +41,7 @@ CGPoint lastVirtualMousePoint;
 @property(nonatomic) NSArray *menuArray;
 @property(nonatomic) UITableView *menuView;
 @property(nonatomic) UIScreenEdgePanGestureRecognizer* edgeGesture;
+@property(nonatomic, strong) AmethystNavigationMenu *amethystNavigationMenu;
 
 @end
 
@@ -50,6 +53,24 @@ CGPoint lastVirtualMousePoint;
 @end
 
 @interface SurfaceViewController(LogView)
+@end
+
+@interface AmethystNavigationMenu : NSObject
+@property(nonatomic, readonly) UITableView *menuView;
+@property(nonatomic, readonly) UIScreenEdgePanGestureRecognizer *edgeGesture;
+- (instancetype)initWithOwner:(UIViewController *)owner rootView:(UIView *)rootView
+                    touchView:(UIView *)touchView controlsView:(UIView *)controlsView
+                 logOutputView:(PLLogOutputView *)logOutputView;
+- (void)setup;
+- (void)animateMenuScale:(CGFloat)scale duration:(CGFloat)duration;
+- (void)handleRightEdge:(UIPanGestureRecognizer *)sender;
+- (void)closeMenu;
+- (void)invalidate;
+- (void)actionForceClose;
+- (void)viewWillTransitionToSize:(CGRect)frame;
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures;
+- (BOOL)prefersHomeIndicatorAutoHidden;
+- (BOOL)prefersStatusBarHidden;
 @end
 
 @interface SurfaceViewController(Navigation)<UIGestureRecognizerDelegate, UITableViewDataSource, UITableViewDelegate>

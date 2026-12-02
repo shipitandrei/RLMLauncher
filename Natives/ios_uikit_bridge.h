@@ -20,6 +20,7 @@ void RLMLauncher_refreshHostedPreferences(void);
 void RLMLauncher_releaseHostedControls(void);
 bool RLMLauncher_isGameplayWindowFocused(void);
 void RLMLauncher_embedWinitController(void *controller);
+void RLMLauncher_showHostedGameplay(void);
 
 // Native Horizon input API: typed controls plus GLFW-key-compatible input events.
 // Button IDs: 0 jump, 1 sprint, 2 attack, 3 use, 4 players, 5 sneak.

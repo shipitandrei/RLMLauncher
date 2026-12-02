@@ -26,19 +26,38 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
     // Load WFWorkflowProgressView
     dlopen("/System/Library/PrivateFrameworks/WorkflowUIServices.framework/WorkflowUIServices", RTLD_GLOBAL);
 }
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.tableView reloadData];
+}
+
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    
-[self.task.textProgress addObserver:self
+    [self.task.textProgress addObserver:self
         forKeyPath:@"fractionCompleted"
         options:NSKeyValueObservingOptionInitial
         context:TotalProgressObserverContext];
 }
 
+- (void)removeCellProgressObservers {
+    for (NSProgress *progress in self.task.progressList) {
+        UITableViewCell *cell = objc_getAssociatedObject(progress, @"cell");
+        if (!cell) continue;
+        @try { [progress removeObserver:self forKeyPath:@"fractionCompleted"]; } @catch (__unused NSException *exception) {}
+        objc_setAssociatedObject(progress, @"cell", nil, OBJC_ASSOCIATION_ASSIGN);
+        objc_setAssociatedObject(cell, @"progress", nil, OBJC_ASSOCIATION_ASSIGN);
+    }
+}
+
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
-    
-[self.task.textProgress removeObserver:self forKeyPath:@"fractionCompleted"];
+    @try { [self.task.textProgress removeObserver:self forKeyPath:@"fractionCompleted"]; } @catch (__unused NSException *exception) {}
+    [self removeCellProgressObservers];
+}
+
+- (void)dealloc {
+    @try { [self.task.textProgress removeObserver:self forKeyPath:@"fractionCompleted"]; } @catch (__unused NSException *exception) {}
+    [self removeCellProgressObservers];
 }
 
 - (void)actionClose {
