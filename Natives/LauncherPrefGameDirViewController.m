@@ -6,6 +6,8 @@
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
+static const NSInteger kInstanceCreatorFieldTag = 731206;
+
 @interface LauncherPrefGameDirViewController ()<UITextFieldDelegate>
 @property(nonatomic) NSMutableArray *array;
 @end
@@ -76,13 +78,20 @@
     cell.textLabel.hidden = YES;
     cell.textLabel.text = view.text;
 
-    // Calculate the instance size
+    // Capture the path/name before leaving the main thread. Rows can be deleted or
+    // reordered while the directory-size scan is running, and UITableView reuses cells.
+    NSString *instanceName = [self.array[indexPath.row] copy];
+    NSString *homeDirectory = [@(getenv("AME_HOME")) copy];
+    __weak UITableViewCell *weakCell = cell;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         unsigned long long folderSize = 0;
-        NSString *directory = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), self.array[indexPath.row]];
+        NSString *directory = [[homeDirectory stringByAppendingPathComponent:@"instances"] stringByAppendingPathComponent:instanceName];
         [NSFileManager.defaultManager nr_getAllocatedSize:&folderSize ofDirectoryAtURL:[NSURL fileURLWithPath:directory] error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
-            cell.detailTextLabel.text = [NSByteCountFormatter stringFromByteCount:folderSize countStyle:NSByteCountFormatterCountStyleMemory];
+            UITableViewCell *targetCell = weakCell;
+            UITextField *targetField = (id)targetCell.contentView.subviews.firstObject;
+            if (!targetCell || ![targetField.text isEqualToString:instanceName]) return;
+            targetCell.detailTextLabel.text = [NSByteCountFormatter stringFromByteCount:folderSize countStyle:NSByteCountFormatterCountStyleMemory];
         });
     });
 
@@ -103,6 +112,7 @@ viewForFooterInSection:(NSInteger)section
     view.autocorrectionType = UITextAutocorrectionTypeNo;
     view.autocapitalizationType = UITextAutocapitalizationTypeNone;
     view.delegate = self;
+    view.tag = kInstanceCreatorFieldTag;
     view.placeholder = localize(@"preference.multidir.add_directory", nil);
     view.returnKeyType = UIReturnKeyDone;
     return view;
@@ -248,7 +258,7 @@ viewForFooterInSection:(NSInteger)section
 #pragma mark UITextField
 
 - (void)textFieldDidEndEditing:(UITextField *)sender {
-    BOOL isFooterView = sender.superview == self.tableView;
+    BOOL isFooterView = sender.tag == kInstanceCreatorFieldTag;
     if (!sender.hasText || [sender.text isEqualToString:sender.placeholder]) {
         if (isFooterView) {
             return;

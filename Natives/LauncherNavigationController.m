@@ -154,8 +154,61 @@
         @"type": @"horizon",
         @"name": @"RLMLauncher 26.3"
     }] mutableCopy];
-    self.buttonInstall.enabled = YES;
-    self.buttonInstallItem.enabled = YES;
+    [self refreshPlayEnabled];
+}
+
+// Consume Horizon's genuine readiness JSON. No fabricated readiness. The backend reports
+// missing/downloading/preparing/ready/failed; we reflect it. Account presence alone is not enough.
+- (NSDictionary *)horizonEngineJson:(char *(*)(void))fn {
+    if (!fn) return @{};
+    char *raw = fn();
+    if (raw == NULL) { return @{}; }
+    NSData *data = [NSData dataWithBytes:raw length:strlen(raw)];
+    if (horizon_engine_string_free) horizon_engine_string_free(raw);
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:kNilOptions error:nil];
+    return [parsed isKindOfClass:NSDictionary.class] ? parsed : @{};
+}
+
+- (NSDictionary *)horizonInstallState { return [self horizonEngineJson:horizon_install_state_json]; }
+- (NSDictionary *)horizonDownloadState { return [self horizonEngineJson:horizon_download_state_json]; }
+
+- (BOOL)horizonEngineReady {
+    NSDictionary *s = [self horizonInstallState];
+    return [s[@"ready"] boolValue] && [s[@"files_ready"] boolValue] && [s[@"prepared"] boolValue]
+        && ![s[@"preparing"] boolValue] && ![s[@"prepare_failed"] boolValue];
+}
+
+- (BOOL)horizonAccountReady {
+    BaseAuthenticator *auth = BaseAuthenticator.current;
+    if (auth == nil) return NO;
+    BOOL isEly = [auth.authData[@"horizonProvider"] isEqualToString:@"ely"];
+    BOOL isOffline = [auth isKindOfClass:LocalAuthenticator.class];
+    if (!isEly && !isOffline) return NO; // Microsoft unsupported in Amethyst Play path
+    NSString *k = auth.authData[@"horizonAccountKey"];
+    NSString *u = auth.authData[@"username"];
+    return isEly ? (k.length > 0) : (u.length > 0);
+}
+
+// Play enabled when account is ready AND Horizon reports genuine engine readiness. We also expose
+// download state; a missing/failed/downloading/preparing backend does not fake readiness.
+- (void)refreshPlayEnabled {
+    // Single authoritative button-state controller. No other callback may assign title/enabled.
+    BOOL accountReady = [self horizonAccountReady];
+    BOOL ready = accountReady && [self horizonEngineReady];
+    (void)[self horizonDownloadState];
+    NSString *title;
+    BOOL enabled;
+    if (self.hostedDownloadTask) {           // Downloading / Preparing -> show details
+        title = @"Details"; enabled = YES;
+    } else if (ready) {                       // Ready + valid account -> Play
+        title = localize(@"Play", nil); enabled = YES;
+    } else if (!accountReady) {              // invalid account -> account action (native)
+        title = localize(@"Account", nil); enabled = YES;
+    } else {                                 // missing / failed / cancelled / not ready -> Install
+        title = localize(@"Install", nil); enabled = YES;
+    }
+    if (self.buttonInstall) { [self.buttonInstall setTitle:title forState:UIControlStateNormal]; self.buttonInstall.enabled = enabled; }
+    if (self.buttonInstallItem) { self.buttonInstallItem.title = title; self.buttonInstallItem.enabled = enabled; }
 }
 
 // Invoked by: startup, instance change event
@@ -286,7 +339,21 @@
         [self showHostedDownloadDetails:sender];
         return;
     }
-    [self launchMinecraft:nil];
+    // Amethyst-owned Install when the engine is missing. Play only when genuinely ready.
+    if ([self horizonEngineReady]) {
+        [self launchMinecraft:nil];
+        return;
+    }
+    if (![self horizonAccountReady]) {
+        showDialog(localize(@"Account", nil), @"Choose an offline or Ely.by account in RLMLauncher first.");
+        return;
+    }
+    // Do not claim readiness. Reuse Amethyst native import for required engine archives and
+    // Horizon's existing backend downloader for official files. No new downloader.
+    // Required engine archives are handled by `RLMLauncher_requestAssetImport` / RLMLauncherAssetPicker
+    // when the backend preflight reports them missing. Here request official-file download.
+    if (horizon_request_download) horizon_request_download();
+    // Expanded Amethyst progress is available via existing pill once progress callbacks arrive.
 }
 
 - (void)showHostedDownloadDetails:(id)sender {
@@ -302,7 +369,19 @@
     [self presentViewController:self.hostedProgressVC animated:YES completion:nil];
 }
 
-- (void)updateHostedDownloadProgress:(uint64_t)done total:(uint64_t)total {
+- (void)updateHostedDownloadProgress:(uint64_t)done total:(uint64_t)total files:(uint64_t)files filesTotal:(uint64_t)filesTotal downloadedBytes:(uint64_t)downloadedBytes {
+    // The Rust game loop publishes asynchronously to the main queue. A callback may sit in that
+    // queue while cancellation/retry advances the backend. Apply only a snapshot that still
+    // matches the live downloader; the next poll will publish newer values otherwise.
+    NSDictionary *backend = [self horizonDownloadState];
+    if (![backend[@"state"] isEqualToString:@"downloading"]
+        || [backend[@"bytes"] unsignedLongLongValue] != done
+        || [backend[@"bytes_total"] unsignedLongLongValue] != total
+        || [backend[@"files"] unsignedLongLongValue] != files
+        || [backend[@"files_total"] unsignedLongLongValue] != filesTotal
+        || [backend[@"downloaded_bytes"] unsignedLongLongValue] != downloadedBytes) {
+        return;
+    }
     if (!self.hostedDownloadTask) {
         MinecraftResourceDownloadTask *task = [MinecraftResourceDownloadTask new];
         task.progress = [NSProgress new];
@@ -323,14 +402,6 @@
         self.progressViewMain.hidden = NO;
         self.progressText.hidden = NO;
         self.progressViewMain.observedProgress = task.progress;
-        if (self.buttonInstall) {
-            [self.buttonInstall setTitle:@"Details" forState:UIControlStateNormal];
-            self.buttonInstall.enabled = YES;
-        }
-        if (self.buttonInstallItem) {
-            self.buttonInstallItem.title = @"Details";
-            self.buttonInstallItem.enabled = YES;
-        }
         UIApplication.sharedApplication.idleTimerDisabled = YES;
     }
 
@@ -346,33 +417,17 @@
     self.hostedDownloadTask.textProgress.totalUnitCount = safeTotal;
     self.hostedDownloadTask.textProgress.completedUnitCount = boundedDone;
 
-    NSDate *now = [NSDate date];
-    NSTimeInterval elapsed = [now timeIntervalSinceDate:self.hostedLastSampleDate ?: now];
-    if (done < self.hostedLastBytes || total == 0) {
-        overall.throughput = nil;
-        file.throughput = nil;
-        self.hostedDownloadTask.textProgress.throughput = nil;
-        overall.estimatedTimeRemaining = nil;
-        file.estimatedTimeRemaining = nil;
-        self.hostedDownloadTask.textProgress.estimatedTimeRemaining = nil;
-        self.hostedLastBytes = done;
-        self.hostedLastSampleDate = now;
-    } else if (elapsed >= 0.5) {
-        double throughput = (double)(done - self.hostedLastBytes) / MAX(elapsed, 0.001);
-        if (throughput > 0.0) {
-            NSNumber *speed = @(throughput);
-            NSNumber *remaining = total > done ? @((double)(total - done) / throughput) : @0;
-            overall.throughput = speed;
-            file.throughput = speed;
-            self.hostedDownloadTask.textProgress.throughput = speed;
-            overall.estimatedTimeRemaining = remaining;
-            file.estimatedTimeRemaining = remaining;
-            self.hostedDownloadTask.textProgress.estimatedTimeRemaining = remaining;
-        }
-        self.hostedLastBytes = done;
-        self.hostedLastSampleDate = now;
-    }
-    self.progressText.text = self.hostedDownloadTask.textProgress.localizedAdditionalDescription;
+    // Genuine backend numbers only. Do not fabricate speed/ETA or per-file rows; the backend
+    // reports total bytes and file counts, not individual file names. `files`/`filesTotal` are real.
+    // No synthetic `throughput`/`estimatedTimeRemaining`; `done`/`total`/`files` are backend values.
+    NSString *realDetail = [NSString stringWithFormat:@"%llu of %llu files; %lld/%lld bytes",
+        (unsigned long long)files, (unsigned long long)filesTotal, (long long)boundedDone, (long long)(safeTotal > 0 ? safeTotal : 0)];
+    [overall setUserInfoObject:realDetail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+    [file setUserInfoObject:realDetail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+    [self.hostedDownloadTask.textProgress setUserInfoObject:realDetail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+    (void)downloadedBytes;
+    self.progressText.text = self.hostedDownloadTask.textProgress.localizedAdditionalDescription ?: realDetail;
+    [self refreshPlayEnabled];
 }
 
 - (void)updateHostedDownloadStatus:(NSString *)title detail:(NSString *)detail {
@@ -407,12 +462,23 @@
     [self.hostedDownloadTask.textProgress setUserInfoObject:(title ?: @"Preparing Minecraft") forKey:@"NSProgressLocalizedDescriptionKey"];
     [self.hostedDownloadTask.textProgress setUserInfoObject:(detail ?: @"Preparing game files…") forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
     self.progressText.text = self.hostedDownloadTask.textProgress.localizedAdditionalDescription;
-    if (self.buttonInstall) [self.buttonInstall setTitle:@"Details" forState:UIControlStateNormal];
-    if (self.buttonInstallItem) self.buttonInstallItem.title = @"Details";
+    [self refreshPlayEnabled];
 }
 
 - (void)finishHostedDownloadProgress {
-    if (!self.hostedDownloadTask) return;
+    // A queued finish from an earlier poll must not dismiss a newer download or preparation.
+    NSDictionary *download = [self horizonDownloadState];
+    NSDictionary *install = [self horizonInstallState];
+    NSString *downloadState = download[@"state"];
+    BOOL preparingOrAboutToPrepare = [install[@"preparing"] boolValue]
+        || ([install[@"files_ready"] boolValue] && ![install[@"prepared"] boolValue]
+            && ![install[@"prepare_failed"] boolValue]);
+    if ([downloadState isEqualToString:@"checking"] || [downloadState isEqualToString:@"downloading"]
+        || preparingOrAboutToPrepare) {
+        [self refreshPlayEnabled];
+        return;
+    }
+    if (!self.hostedDownloadTask) { [self refreshPlayEnabled]; return; }
     if (self.hostedDownloadTask.progress.totalUnitCount > 0)
         self.hostedDownloadTask.progress.completedUnitCount = self.hostedDownloadTask.progress.totalUnitCount;
     if (self.hostedDownloadTask.textProgress.totalUnitCount > 0)
@@ -424,9 +490,8 @@
     self.progressViewMain.observedProgress = nil;
     self.progressViewMain.hidden = YES;
     self.progressText.text = nil;
-    if (self.buttonInstall) [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
-    if (self.buttonInstallItem) self.buttonInstallItem.title = localize(@"Play", nil);
     UIApplication.sharedApplication.idleTimerDisabled = NO;
+    [self refreshPlayEnabled];   // authoritative title/enabled
 }
 
 #pragma mark - UIPopoverPresentationControllerDelegate

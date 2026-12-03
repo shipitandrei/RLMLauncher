@@ -6,6 +6,7 @@
 + (void)initKeycodeTable;
 + (void)registerControllerCallbacks:(GCController *)controller;
 + (void)unregisterControllerCallbacks:(GCController *)controller;
++ (void)releaseAllInputs;
 + (void)tick;
 
 @end

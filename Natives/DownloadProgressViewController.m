@@ -1,6 +1,7 @@
 #import <dlfcn.h>
 #import <objc/runtime.h>
 #import "DownloadProgressViewController.h"
+#import "ios_uikit_bridge.h"
 #import "WFWorkflowProgressView.h"
 
 static void *CellProgressObserverContext = &CellProgressObserverContext;
@@ -21,6 +22,9 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 - (void)loadView {
     [super loadView];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(actionClose)];
+    // Amethyst owns retry/cancellation; Cancel reaches Horizon's existing cancel_download backend.
+    // Closing (Close) never cancels; Cancel does.
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Cancel" style:UIBarButtonItemStylePlain target:self action:@selector(actionCancel)];
     self.tableView.allowsSelection = NO;
 
     // Load WFWorkflowProgressView
@@ -64,12 +68,21 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
     [self.navigationController dismissViewControllerAnimated:YES completion:nil];
 }
 
+- (void)actionCancel {
+    // Real backend cancellation (Horizon accounts::cancel_download). What was fetched stays for resume.
+    if (horizon_cancel_download) horizon_cancel_download();
+    [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+}
+
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     NSProgress *progress = object;
     if (context == CellProgressObserverContext) {
         UITableViewCell *cell = objc_getAssociatedObject(progress, @"cell");
         if (!cell) return;
         dispatch_async(dispatch_get_main_queue(), ^{
+            // KVO may have queued this update just before the row was reused.
+            // Only update the cell if it still represents this exact progress object.
+            if (objc_getAssociatedObject(cell, @"progress") != progress) return;
             cell.detailTextLabel.text = progress.localizedAdditionalDescription;
             WFWorkflowProgressView *progressView = (id)cell.accessoryView;
             progressView.fractionCompleted = progress.fractionCompleted;
