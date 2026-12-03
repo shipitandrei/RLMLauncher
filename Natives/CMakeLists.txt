@@ -128,8 +128,6 @@ add_executable(RLMLauncher
   SceneExternalDelegate.m
   ios_uikit_bridge.m
   utils.m
-  input/ControllerInput.m
-  SurfaceViewController+Navigation.m
 )
 
 if("${CMAKE_HOST_SYSTEM_NAME}" MATCHES "Linux|^GNU$|Android")

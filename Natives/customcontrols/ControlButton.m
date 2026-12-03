@@ -9,11 +9,6 @@
 
 #import <objc/runtime.h>
 
-static UIViewController *RLMControlTouchForwardingController(void) {
-    UIViewController *host = RLMLauncher_activeGameplayHost();
-    return host ?: currentVC();
-}
-
 #define MIN_DISTANCE 8.0
 
 #define INSERT_VALUE(KEY, VALUE) \
@@ -84,28 +79,28 @@ static UIViewController *RLMControlTouchForwardingController(void) {
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
     [super touchesBegan:touches withEvent:event];
     if (!isControlModifiable && [self.properties[@"passThruEnabled"] boolValue]) {
-        [RLMControlTouchForwardingController() touchesBegan:touches withEvent:event];
+        [currentVC() touchesBegan:touches withEvent:event];
     }
 }
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
     [super touchesMoved:touches withEvent:event];
     if (!isControlModifiable && [self.properties[@"passThruEnabled"] boolValue]) {
-        [RLMControlTouchForwardingController() touchesMoved:touches withEvent:event];
+        [currentVC() touchesMoved:touches withEvent:event];
     }
 }
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
     [super touchesEnded:touches withEvent:event];
     if (!isControlModifiable && [self.properties[@"passThruEnabled"] boolValue]) {
-        [RLMControlTouchForwardingController() touchesEnded:touches withEvent:event];
+        [currentVC() touchesEnded:touches withEvent:event];
     }
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
     [super touchesCancelled:touches withEvent:event];
     if (!isControlModifiable && [self.properties[@"passThruEnabled"] boolValue]) {
-        [RLMControlTouchForwardingController() touchesCancelled:touches withEvent:event];
+        [currentVC() touchesCancelled:touches withEvent:event];
     }
 }
 

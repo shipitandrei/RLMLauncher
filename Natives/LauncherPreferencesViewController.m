@@ -219,11 +219,6 @@
                 @"canDismissWithSwipe": @NO,
                 @"class": LauncherPrefContCfgViewController.class
             },
-            @{@"key": @"keyboard_resize_game_view",
-                @"hasDetail": @YES,
-                @"icon": @"keyboard",
-                @"type": self.typeSwitch
-            },
             @{@"key": @"hardware_hide",
                 @"icon": @"eye.slash",
                 @"hasDetail": @YES,
@@ -350,6 +345,19 @@
 
     [super viewDidLoad];
 
+    // A quiet, italic closing line at the very bottom of the Settings list.
+    UIView *settingsFooter = [[UIView alloc] initWithFrame:CGRectZero];
+    settingsFooter.tag = 731204;
+    UILabel *footerLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    footerLabel.tag = 731205;
+    footerLabel.text = @"Lakeview Ct, before I could read";
+    footerLabel.font = [UIFont italicSystemFontOfSize:13.0];
+    footerLabel.textColor = UIColor.secondaryLabelColor;
+    footerLabel.textAlignment = NSTextAlignmentCenter;
+    footerLabel.numberOfLines = 0;
+    [settingsFooter addSubview:footerLabel];
+    self.tableView.tableFooterView = settingsFooter;
+
     if (self.navigationController == nil) {
         self.tableView.alpha = 0.9;
     }
@@ -358,6 +366,26 @@
         closeButton.frame = CGRectOffset(closeButton.frame, 10, 10);
         [closeButton addTarget:self action:@selector(actionClose) forControlEvents:UIControlEventTouchUpInside];
         [self.view addSubview:closeButton];
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+
+    UIView *footer = [self.tableView.tableFooterView viewWithTag:731204];
+    UILabel *label = [footer viewWithTag:731205];
+    if (!footer || !label) return;
+
+    CGFloat width = CGRectGetWidth(self.tableView.bounds);
+    UIEdgeInsets insets = self.tableView.safeAreaInsets;
+    CGFloat contentWidth = MAX(0.0, width - insets.left - insets.right - 32.0);
+    CGSize textSize = [label sizeThatFits:CGSizeMake(contentWidth, CGFLOAT_MAX)];
+    CGFloat height = MAX(52.0, textSize.height + 28.0);
+    CGSize oldSize = footer.frame.size;
+    footer.frame = CGRectMake(0, 0, width, height);
+    label.frame = CGRectMake(insets.left + 16.0, 14.0, contentWidth, textSize.height);
+    if (!CGSizeEqualToSize(oldSize, footer.frame.size)) {
+        self.tableView.tableFooterView = footer;
     }
 }
 
@@ -385,15 +413,6 @@
     }
 
     NSString *footer = NSLocalizedStringWithDefaultValue(([NSString stringWithFormat:@"preference.section.footer.%@", self.prefSections[section]]), @"Localizable", NSBundle.mainBundle, @" ", nil);
-
-    // Keep the closing line in the final Settings section's native footer.
-    // UITableView positions section footers after their rows; this avoids a
-    // zero-sized custom tableFooterView being measured/reinserted during layout.
-    if (section == self.prefSections.count - 1) {
-        NSString *closingLine = @"Lakeview Ct, before I could read";
-        return [footer isEqualToString:@" "] ? closingLine : [NSString stringWithFormat:@"%@\n\n%@", footer, closingLine];
-    }
-
     if ([footer isEqualToString:@" "]) {
         return nil;
     }

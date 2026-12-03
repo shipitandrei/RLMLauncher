@@ -26,8 +26,6 @@ CGFloat lastYValue; // lastVerticalValue
 
 NSMutableDictionary *gameMap, *menuMap;
 BOOL leftShiftHeld;
-static NSMutableSet<NSNumber *> *horizonHeldKeycodes;
-static NSMutableSet<NSNumber *> *horizonHeldButtons;
 
 + (void)initKeycodeTable {
     if (gameMap && menuMap) {
@@ -59,8 +57,6 @@ static NSMutableSet<NSNumber *> *horizonHeldButtons;
         }
     }
 
-    BOOL horizonActive = RLMLauncher_horizonControlsActive();
-    if (horizonActive && pressed && !RLMLauncher_isGameplayWindowFocused()) return;
     if (keycode == GLFW_KEY_UNKNOWN) {
         return;
     }
@@ -68,64 +64,23 @@ static NSMutableSet<NSNumber *> *horizonHeldButtons;
         // Preserve Amethyst's legacy toggle-sprint gamepad binding.
         if (!pressed) {
             leftShiftHeld = !leftShiftHeld;
-            if (!horizonHeldButtons) horizonHeldButtons = [NSMutableSet set];
-            if (leftShiftHeld) [horizonHeldButtons addObject:@1];
-            else [horizonHeldButtons removeObject:@1];
             horizon_control_button(1, leftShiftHeld);
         }
         return;
     }
     if (keycode == SPECIALBTN_MOUSEPRI) {
-        if (!horizonHeldButtons) horizonHeldButtons = [NSMutableSet set];
-        if (pressed) [horizonHeldButtons addObject:@2]; else [horizonHeldButtons removeObject:@2];
         horizon_control_button(2, pressed);
     } else if (keycode == SPECIALBTN_MOUSESEC) {
-        if (!horizonHeldButtons) horizonHeldButtons = [NSMutableSet set];
-        if (pressed) [horizonHeldButtons addObject:@3]; else [horizonHeldButtons removeObject:@3];
         horizon_control_button(3, pressed);
     } else if (keycode == SPECIALBTN_MOUSEMID) {
         if (pressed) horizon_control_tap(6);
     } else if (keycode == SPECIALBTN_SCROLLUP) {
-        if (RLMLauncher_horizonControlsActive()) {
-            if (pressed) horizon_control_scroll(0.0f, 1.0f);
-        } else {
-            CallbackBridge_nativeSendScroll(0, pressed ? 1 : 0);
-        }
+        CallbackBridge_nativeSendScroll(0, pressed ? 1 : 0);
     } else if (keycode == SPECIALBTN_SCROLLDOWN) {
-        if (RLMLauncher_horizonControlsActive()) {
-            if (pressed) horizon_control_scroll(0.0f, -1.0f);
-        } else {
-            CallbackBridge_nativeSendScroll(0, pressed ? -1 : 0);
-        }
+        CallbackBridge_nativeSendScroll(0, pressed ? -1 : 0);
     } else if (keycode > 0) {
-        if (horizonActive) {
-            if (!horizonHeldKeycodes) horizonHeldKeycodes = [NSMutableSet set];
-            if (pressed) [horizonHeldKeycodes addObject:@(keycode)];
-            else [horizonHeldKeycodes removeObject:@(keycode)];
-        }
         horizon_control_key(keycode, pressed);
     }
-}
-
-+ (void)releaseAllInputs {
-    if (horizonHeldKeycodes) {
-        for (NSNumber *keycode in horizonHeldKeycodes.allObjects) {
-            horizon_control_key(keycode.intValue, false);
-        }
-        [horizonHeldKeycodes removeAllObjects];
-    }
-    if (horizonHeldButtons) {
-        for (NSNumber *button in horizonHeldButtons.allObjects) {
-            horizon_control_button(button.unsignedIntValue, false);
-        }
-        [horizonHeldButtons removeAllObjects];
-    }
-    if (leftShiftHeld) {
-        leftShiftHeld = NO;
-        horizon_control_button(1, false);
-    }
-    horizon_control_stick(0.0f, 0.0f);
-    horizon_control_look(0.0f, 0.0f);
 }
 
 + (void)registerControllerCallbacks:(GCController *)controller {
@@ -181,12 +136,6 @@ static NSMutableSet<NSNumber *> *horizonHeldButtons;
     };
 
     gamepad.leftThumbstick.valueChangedHandler = ^(GCControllerDirectionPad * _Nonnull dpad, float xValue, float yValue) {
-        if (RLMLauncher_horizonControlsActive()) {
-            // The hosted Horizon game has no legacy pointer-grab state. Feed the
-            // physical left stick into Horizon's native pad movement input directly.
-            horizon_control_stick(xValue, yValue);
-            return;
-        }
         if (!isGrabbing) {
             // Update virtual mouse position
             lastXValue = xValue;
@@ -221,10 +170,7 @@ static NSMutableSet<NSNumber *> *horizonHeldButtons;
         lastLThumbDirection = direction;
     };
     gamepad.rightThumbstick.valueChangedHandler = ^(GCControllerDirectionPad * _Nonnull dpad, float xValue, float yValue) {
-        if (RLMLauncher_horizonControlsActive()) {
-            // Horizon consumes right-stick state through its own pad look calculation.
-            horizon_control_look(xValue, yValue);
-        } else if (isGrabbing) {
+        if (isGrabbing) {
             lastXValue = xValue;
             lastYValue = yValue;
         }

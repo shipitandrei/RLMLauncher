@@ -8,7 +8,6 @@
 #import "LauncherPreferences.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
-#import "input/ControllerInput.h"
 
 @interface AmethystNavigationMenu : NSObject
 @property(nonatomic, readonly) UITableView *menuView;
@@ -33,8 +32,6 @@
 #import <objc/message.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/CAMetalLayer.h>
-#import <AVFoundation/AVFoundation.h>
-#import <CoreMotion/CoreMotion.h>
 #import <stdio.h>
 #import <errno.h>
 
@@ -82,32 +79,6 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 @property(nonatomic) UIScreenEdgePanGestureRecognizer *edgeGesture;
 @property(nonatomic) ControlLayout *controlsView;
 @property(nonatomic) BOOL controlsHidden;
-@property(nonatomic, strong) id controllerConnectObserver;
-@property(nonatomic, strong) id controllerDisconnectObserver;
-@property(nonatomic, strong) id keyboardFrameObserver;
-@property(nonatomic, strong) id mouseConnectObserver;
-@property(nonatomic, strong) id mouseDisconnectObserver;
-@property(nonatomic, strong) id appResignObserver;
-@property(nonatomic, strong) UIImageView *mousePointerView;
-@property(nonatomic) CGPoint mouseCursorPoint;
-@property(nonatomic) BOOL mouseCursorInitialized;
-@property(nonatomic) CGFloat mouseSpeed;
-@property(nonatomic) CGFloat mouseScale;
-@property(nonatomic) BOOL virtualMouseEnabled;
-@property(nonatomic, strong) NSMutableSet<NSNumber *> *heldMouseButtons;
-@property(nonatomic) BOOL shouldTriggerHaptic;
-@property(nonatomic, strong) UIImpactFeedbackGenerator *lightHaptic;
-@property(nonatomic, strong) UIImpactFeedbackGenerator *mediumHaptic;
-@property(nonatomic, strong) CMMotionManager *motionManager;
-@property(nonatomic) CGFloat gyroSensitivity;
-@property(nonatomic) CGFloat gyroLastFrameTime;
-@property(nonatomic) int gyroInvertX;
-@property(nonatomic) BOOL gyroInvertAxis;
-@property(nonatomic) BOOL gyroSwapAxis;
-@property(nonatomic) CGFloat keyboardOverlap;
-@property(nonatomic) BOOL previousIdleTimerDisabled;
-@property(nonatomic, strong) CADisplayLink *inputDisplayLink;
-@property(nonatomic, strong) UILongPressGestureRecognizer *keyboardLongPressGesture;
 @property(nonatomic) UITextField *inputTextField;
 @property(nonatomic) NSMutableArray<ControlButton *> *swipeableButtons;
 @property(nonatomic) ControlButton *swipingButton;
@@ -120,7 +91,6 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 - (void)finishControl:(ControlButton *)button outside:(BOOL)outside;
 - (void)performControl:(ControlButton *)button pressed:(BOOL)pressed;
 - (void)refreshPreferences;
-- (void)updateKeyboardLayoutWithNotification:(NSNotification *)notification;
 - (void)releaseAllControls;
 - (void)didSelectMenuItem:(int)item;
 - (void)setControlsHidden:(BOOL)hidden;
@@ -130,7 +100,6 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 @end
 
 static __weak RLMSurfaceHostViewController *RLMActiveSurfaceHost;
-static BOOL rlmlHorizonControlsActive = NO;
 static UIAlertController *RLMAmethystSetupAlert;
 static volatile int32_t RLMAmethystSetupAction = 0;
 static int32_t RLMAmethystSetupState = -1;
@@ -143,7 +112,6 @@ static volatile int32_t RLMAmethystSetupFormReady;
 - (instancetype)initWithMetadata:(NSDictionary *)metadata {
     self = [self init];
     if (self) {
-        _previousIdleTimerDisabled = UIApplication.sharedApplication.idleTimerDisabled;
         _gameRootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width + 30.0, self.view.bounds.size.height)];
         _gameRootView.autoresizingMask = UIViewAutoresizingFlexibleHeight;
         [self.view addSubview:_gameRootView];
@@ -154,21 +122,6 @@ static volatile int32_t RLMAmethystSetupFormReady;
         [_gameRootView addSubview:_touchView];
         _surfaceView = [[UIView alloc] initWithFrame:self.view.bounds];
         _surfaceView.hidden = YES;
-        _lightHaptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-        _mediumHaptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-        _mouseCursorPoint = CGPointMake(CGRectGetMidX(_touchView.bounds), CGRectGetMidY(_touchView.bounds));
-        _heldMouseButtons = [NSMutableSet set];
-        _mousePointerView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"MousePointer"]];
-        _mousePointerView.frame = CGRectMake(_mouseCursorPoint.x, _mouseCursorPoint.y, 18, 27);
-        _mousePointerView.userInteractionEnabled = NO;
-        _mousePointerView.hidden = YES;
-        [_touchView addSubview:_mousePointerView];
-
-        _keyboardLongPressGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hostedKeyboardLongPress:)];
-        _keyboardLongPressGesture.numberOfTouchesRequired = 2;
-        _keyboardLongPressGesture.cancelsTouchesInView = NO;
-        _keyboardLongPressGesture.delegate = self;
-        [_touchView addGestureRecognizer:_keyboardLongPressGesture];
         _controlsView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.bounds)];
         _controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _controlsView.multipleTouchEnabled = YES;
@@ -206,150 +159,8 @@ static volatile int32_t RLMAmethystSetupFormReady;
         _edgeGesture = _amethystNavigationMenu.edgeGesture;
         _edgeGesture.cancelsTouchesInView = YES;
         [self refreshPreferences];
-
-        // SurfaceViewController is not the hosted gameplay controller, so its legacy
-        // GameController observers never run here. Register Amethyst's existing mapping
-        // callbacks on the actual hosted controller instead.
-        [ControllerInput initKeycodeTable];
-        for (GCController *controller in GCController.controllers) {
-            if (controller.extendedGamepad) {
-                [ControllerInput registerControllerCallbacks:controller];
-            }
-        }
-        __weak RLMSurfaceHostViewController *weakSelf = self;
-        self.controllerConnectObserver = [[NSNotificationCenter defaultCenter]
-            addObserverForName:GCControllerDidConnectNotification
-            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                RLMSurfaceHostViewController *strongSelf = weakSelf;
-                GCController *controller = note.object;
-                if (!strongSelf || !controller.extendedGamepad) return;
-                [ControllerInput initKeycodeTable];
-                [ControllerInput registerControllerCallbacks:controller];
-            }];
-        if (GCMouse.current) [self registerHostedMouseCallbacks:GCMouse.current];
-        self.mouseConnectObserver = [[NSNotificationCenter defaultCenter]
-            addObserverForName:GCMouseDidConnectNotification object:nil queue:NSOperationQueue.mainQueue
-            usingBlock:^(NSNotification *note) {
-                RLMSurfaceHostViewController *strongSelf = weakSelf;
-                if (!strongSelf) return;
-                [strongSelf registerHostedMouseCallbacks:note.object];
-                [strongSelf updateHostedMouseVisibility];
-            }];
-        self.mouseDisconnectObserver = [[NSNotificationCenter defaultCenter]
-            addObserverForName:GCMouseDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue
-            usingBlock:^(NSNotification *note) {
-                GCMouse *mouse = note.object;
-                mouse.mouseInput.mouseMovedHandler = nil;
-                mouse.mouseInput.leftButton.pressedChangedHandler = nil;
-                mouse.mouseInput.rightButton.pressedChangedHandler = nil;
-                mouse.mouseInput.middleButton.pressedChangedHandler = nil;
-                for (GCControllerButtonInput *button in mouse.mouseInput.auxiliaryButtons) button.pressedChangedHandler = nil;
-                RLMSurfaceHostViewController *strongSelf = weakSelf;
-                if (strongSelf) {
-                    for (NSNumber *button in strongSelf.heldMouseButtons.allObjects) {
-                        horizon_control_mouse_button(button.intValue, false);
-                    }
-                    [strongSelf.heldMouseButtons removeAllObjects];
-                    [strongSelf updateHostedMouseVisibility];
-                }
-            }];
-        self.appResignObserver = [[NSNotificationCenter defaultCenter]
-            addObserverForName:UIApplicationWillResignActiveNotification object:nil
-            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                RLMSurfaceHostViewController *strongSelf = weakSelf;
-                if (strongSelf && rlmlHorizonControlsActive) [strongSelf releaseAllControls];
-            }];
-        self.keyboardFrameObserver = [[NSNotificationCenter defaultCenter]
-            addObserverForName:UIKeyboardWillChangeFrameNotification
-            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                RLMSurfaceHostViewController *strongSelf = weakSelf;
-                if (!strongSelf) return;
-                [strongSelf updateKeyboardLayoutWithNotification:note];
-            }];
-        self.controllerDisconnectObserver = [[NSNotificationCenter defaultCenter]
-            addObserverForName:GCControllerDidDisconnectNotification
-            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                RLMSurfaceHostViewController *strongSelf = weakSelf;
-                if (!strongSelf) return;
-                [ControllerInput unregisterControllerCallbacks:note.object];
-                if (RLMLauncher_horizonControlsActive()) [ControllerInput releaseAllInputs];
-            }];
     }
     return self;
-}
-
-- (void)updateKeyboardLayoutWithNotification:(NSNotification *)notification {
-    CGFloat overlap = 0.0;
-    if (getPrefBool(@"control.keyboard_resize_game_view") && self.inputTextField.isFirstResponder) {
-        NSValue *frameValue = notification.userInfo[UIKeyboardFrameEndUserInfoKey];
-        CGRect screenFrame = frameValue.CGRectValue;
-        CGRect keyboardFrame = [self.view convertRect:screenFrame fromView:nil];
-        CGRect intersection = CGRectIntersection(self.view.bounds, keyboardFrame);
-        // Only resize for a docked keyboard that occupies the bottom edge. A floating
-        // iPad keyboard should not unexpectedly shrink the entire game viewport.
-        if (!CGRectIsNull(intersection) && CGRectGetMaxY(keyboardFrame) >= CGRectGetMaxY(self.view.bounds) - 1.0) {
-            overlap = MAX(0.0, CGRectGetHeight(intersection));
-        }
-    }
-
-    self.keyboardOverlap = MIN(overlap, MAX(0.0, CGRectGetHeight(self.view.bounds) - 120.0));
-    NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
-    UIViewAnimationCurve curve = [notification.userInfo[UIKeyboardAnimationCurveUserInfoKey] integerValue];
-    UIViewAnimationOptions options = UIViewAnimationOptionBeginFromCurrentState | (UIViewAnimationOptions)(curve << 16);
-    [UIView animateWithDuration:duration delay:0 options:options animations:^{
-        [self.view setNeedsLayout];
-        [self.view layoutIfNeeded];
-    } completion:nil];
-}
-
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    [self updateHostedGyroscopeOrientation];
-    if (!self.inputDisplayLink) {
-        // The display link retains its target. Use a standalone block target so it cannot
-        // form a host -> display link -> host retain cycle.
-        __weak RLMSurfaceHostViewController *weakSelf = self;
-        void (^tickInput)(void) = ^{
-            [ControllerInput tick];
-            [weakSelf tickHostedGyroscope];
-        };
-        self.inputDisplayLink = [CADisplayLink displayLinkWithTarget:tickInput selector:@selector(invoke)];
-        if (@available(iOS 15.0, tvOS 15.0, *)) {
-            self.inputDisplayLink.preferredFrameRateRange = getPrefBool(@"video.max_framerate")
-                ? CAFrameRateRangeMake(30, 120, 120) : CAFrameRateRangeMake(30, 60, 60);
-        }
-        [self.inputDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    }
-}
-
-- (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    [self.inputDisplayLink invalidate];
-    self.inputDisplayLink = nil;
-    self.gyroLastFrameTime = 0.0;
-}
-
-- (void)dealloc {
-    UIApplication.sharedApplication.idleTimerDisabled = self.previousIdleTimerDisabled;
-    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    if (self.controllerConnectObserver) [center removeObserver:self.controllerConnectObserver];
-    if (self.controllerDisconnectObserver) [center removeObserver:self.controllerDisconnectObserver];
-    if (self.keyboardFrameObserver) [center removeObserver:self.keyboardFrameObserver];
-    if (self.mouseConnectObserver) [center removeObserver:self.mouseConnectObserver];
-    if (self.mouseDisconnectObserver) [center removeObserver:self.mouseDisconnectObserver];
-    if (self.appResignObserver) [center removeObserver:self.appResignObserver];
-    [self.inputDisplayLink invalidate];
-    [self.motionManager stopDeviceMotionUpdates];
-    for (GCMouse *mouse in GCMouse.mice) {
-        mouse.mouseInput.mouseMovedHandler = nil;
-        mouse.mouseInput.leftButton.pressedChangedHandler = nil;
-        mouse.mouseInput.rightButton.pressedChangedHandler = nil;
-        mouse.mouseInput.middleButton.pressedChangedHandler = nil;
-        for (GCControllerButtonInput *button in mouse.mouseInput.auxiliaryButtons) button.pressedChangedHandler = nil;
-    }
-    for (GCController *controller in GCController.controllers) {
-        [ControllerInput unregisterControllerCallbacks:controller];
-    }
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
@@ -357,8 +168,9 @@ static volatile int32_t RLMAmethystSetupFormReady;
     // Do not let the settings swipe run at the same time as gameplay/control pans. The edge
     // recognizer owns this gesture; after it wins, UIKit cancels the corresponding game touch.
     // This prevents a single swipe from both manipulating the world and presenting Settings.
-    if (gestureRecognizer == self.edgeGesture || otherGestureRecognizer == self.edgeGesture) return NO;
-    return YES;
+    (void)gestureRecognizer;
+    (void)otherGestureRecognizer;
+    return NO;
 }
 
 - (void)didSelectMenuItem:(int)item {
@@ -507,11 +319,6 @@ static volatile int32_t RLMAmethystSetupFormReady;
 }
 
 - (void)releaseAllControls {
-    [ControllerInput releaseAllInputs];
-    for (NSNumber *button in self.heldMouseButtons.allObjects) {
-        horizon_control_mouse_button(button.intValue, false);
-    }
-    [self.heldMouseButtons removeAllObjects];
     [self.inputTextField resignFirstResponder];
     for (UIView *view in self.controlsView.subviews) {
         if (![view isKindOfClass:ControlButton.class]) continue;
@@ -534,10 +341,8 @@ static volatile int32_t RLMAmethystSetupFormReady;
         }
     }
     self.swipingButton = nil;
-    // Analog axes are independent of the button keycode array. Release both so
-    // neither on-screen nor physical sticks can leave stale movement/look input.
+    // The joystick sends analog movement independently of the button keycode array.
     horizon_control_stick(0.0f, 0.0f);
-    horizon_control_look(0.0f, 0.0f);
 }
 
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
@@ -545,10 +350,10 @@ static volatile int32_t RLMAmethystSetupFormReady;
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         CGRect frame = self.view.frame;
         frame.size = size;
-        [self.view setNeedsLayout];
-        [self.view layoutIfNeeded];
+        self.gameRootView.frame = CGRectMake(0, 0, size.width + 30.0, size.height);
+        self.touchView.frame = CGRectMake(0, 0, size.width, size.height);
         [self.amethystNavigationMenu viewWillTransitionToSize:frame];
-        [self updateHostedGyroscopeOrientation];
+        self.controlsView.frame = getSafeArea(self.view.bounds);
     } completion:nil];
 }
 
@@ -556,188 +361,15 @@ static volatile int32_t RLMAmethystSetupFormReady;
 - (BOOL)prefersHomeIndicatorAutoHidden { return [self.amethystNavigationMenu prefersHomeIndicatorAutoHidden]; }
 - (BOOL)prefersStatusBarHidden { return [self.amethystNavigationMenu prefersStatusBarHidden]; }
 
-- (void)updateHostedMouseVisibility {
-    BOOL connected = GCMouse.mice.count > 0;
-    self.mousePointerView.hidden = !connected || !self.virtualMouseEnabled;
-    if (connected && getPrefBool(@"control.hardware_hide")) {
-        self.controlsView.hidden = YES;
-    } else if (!self.controlsHidden) {
-        self.controlsView.hidden = NO;
-    }
-    [self setNeedsUpdateOfPrefersPointerLocked];
-}
-
-- (void)registerHostedMouseCallbacks:(GCMouse *)mouse {
-    __weak RLMSurfaceHostViewController *weakSelf = self;
-    mouse.mouseInput.mouseMovedHandler = ^(GCMouseInput *input, float deltaX, float deltaY) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            RLMSurfaceHostViewController *strongSelf = weakSelf;
-            if (!strongSelf || !rlmlHorizonControlsActive) return;
-            CGFloat scale = UIScreen.mainScreen.scale;
-            CGFloat speed = strongSelf.mouseSpeed;
-            CGPoint point = strongSelf.mouseCursorPoint;
-            point.x = MIN(MAX(0, point.x + deltaX * speed), CGRectGetWidth(strongSelf.touchView.bounds));
-            point.y = MIN(MAX(0, point.y - deltaY * speed), CGRectGetHeight(strongSelf.touchView.bounds));
-            strongSelf.mouseCursorPoint = point;
-            strongSelf.mousePointerView.frame = CGRectMake(point.x, point.y,
-                18.0 * strongSelf.mouseScale, 27.0 * strongSelf.mouseScale);
-            horizon_control_mouse_move(point.x * scale * (getPrefFloat(@"video.resolution") / 100.0),
-                point.y * scale * (getPrefFloat(@"video.resolution") / 100.0));
-        });
-    };
-    void (^buttonHandler)(NSInteger, BOOL) = ^(NSInteger button, BOOL down) {
-        RLMSurfaceHostViewController *strongSelf = weakSelf;
-        if (!strongSelf || !rlmlHorizonControlsActive) return;
-        NSNumber *key = @(button);
-        if (down) [strongSelf.heldMouseButtons addObject:key];
-        else [strongSelf.heldMouseButtons removeObject:key];
-        horizon_control_mouse_button((int32_t)button, down);
-    };
-    mouse.mouseInput.leftButton.pressedChangedHandler = ^(GCControllerButtonInput *button, float value, BOOL pressed) {
-        buttonHandler(0, pressed);
-    };
-    mouse.mouseInput.rightButton.pressedChangedHandler = ^(GCControllerButtonInput *button, float value, BOOL pressed) {
-        buttonHandler(1, pressed);
-    };
-    mouse.mouseInput.middleButton.pressedChangedHandler = ^(GCControllerButtonInput *button, float value, BOOL pressed) {
-        buttonHandler(2, pressed);
-    };
-    for (NSUInteger index = 0; index < MIN(mouse.mouseInput.auxiliaryButtons.count, 5); index++) {
-        GCControllerButtonInput *auxiliary = mouse.mouseInput.auxiliaryButtons[index];
-        auxiliary.pressedChangedHandler = ^(GCControllerButtonInput *button, float value, BOOL pressed) {
-            buttonHandler((NSInteger)index + 3, pressed);
-        };
-    }
-    mouse.mouseInput.scroll.xAxis.valueChangedHandler = ^(GCControllerAxisInput *axis, float value) {
-        if (rlmlHorizonControlsActive) horizon_control_scroll(value, 0.0f);
-    };
-    mouse.mouseInput.scroll.yAxis.valueChangedHandler = ^(GCControllerAxisInput *axis, float value) {
-        if (rlmlHorizonControlsActive) horizon_control_scroll(0.0f, -value);
-    };
-    [self updateHostedMouseVisibility];
-}
-
-- (BOOL)prefersPointerLocked {
-    return GCMouse.mice.count > 0 && self.virtualMouseEnabled;
-}
-
-- (void)updateHostedAudioSettings {
-    AVAudioSession *session = AVAudioSession.sharedInstance;
-    AVAudioSessionCategory category;
-    AVAudioSessionCategoryOptions options = 0;
-    if (getPrefBool(@"video.allow_microphone")) {
-        category = AVAudioSessionCategoryPlayAndRecord;
-        options |= AVAudioSessionCategoryOptionAllowAirPlay |
-                   AVAudioSessionCategoryOptionAllowBluetoothA2DP |
-                   AVAudioSessionCategoryOptionDefaultToSpeaker;
-    } else if (getPrefBool(@"video.silence_with_switch")) {
-        category = AVAudioSessionCategorySoloAmbient;
-    } else {
-        category = AVAudioSessionCategoryPlayback;
-    }
-    if (!getPrefBool(@"video.silence_other_audio")) {
-        options |= AVAudioSessionCategoryOptionMixWithOthers;
-    }
-    NSError *error = nil;
-    if (![session setCategory:category withOptions:options error:&error]) {
-        NSLog(@"[Amethyst] Failed to apply audio category: %@", error);
-        return;
-    }
-    if (![session setActive:YES error:&error]) {
-        NSLog(@"[Amethyst] Failed to activate audio session: %@", error);
-    }
-}
-
-- (void)updateHostedGyroscopeOrientation {
-    UIInterfaceOrientation orientation = self.view.window.windowScene.interfaceOrientation;
-    self.gyroInvertAxis = orientation == UIInterfaceOrientationPortraitUpsideDown ||
-                          orientation == UIInterfaceOrientationLandscapeLeft;
-    self.gyroSwapAxis = UIInterfaceOrientationIsPortrait(orientation);
-}
-
-- (void)updateHostedGyroscopeSettings {
-    BOOL enabled = getPrefBool(@"control.gyroscope_enable");
-    int sensitivity = getPrefInt(@"control.gyroscope_sensitivity");
-    self.gyroSensitivity = enabled && sensitivity > 0 ? sensitivity / 100.0 : 0.0;
-    self.gyroInvertX = getPrefBool(@"control.gyroscope_invert_x_axis") ? 1 : -1;
-    if (self.gyroSensitivity <= 0.0) {
-        [self.motionManager stopDeviceMotionUpdates];
-        self.gyroLastFrameTime = 0.0;
-        return;
-    }
-    if (!self.motionManager) self.motionManager = [[CMMotionManager alloc] init];
-    if (!self.motionManager.deviceMotionAvailable) {
-        NSLog(@"[Amethyst] Device motion is unavailable; gyroscope input remains disabled.");
-        self.gyroSensitivity = 0.0;
-        return;
-    }
-    self.motionManager.deviceMotionUpdateInterval = 1.0 / 60.0;
-    [self updateHostedGyroscopeOrientation];
-    if (!self.motionManager.deviceMotionActive) [self.motionManager startDeviceMotionUpdates];
-}
-
-- (void)tickHostedGyroscope {
-    if (!rlmlHorizonControlsActive || self.gyroSensitivity <= 0.0 || !self.motionManager.deviceMotion) {
-        self.gyroLastFrameTime = 0.0;
-        return;
-    }
-    CFTimeInterval now = CACurrentMediaTime();
-    CGFloat factor = self.gyroSensitivity;
-    if (self.gyroLastFrameTime > 0.0) {
-        factor *= (now - self.gyroLastFrameTime) / (1.0 / 60.0);
-    }
-    if (self.gyroInvertAxis) factor *= -1.0;
-    CGFloat width = CGRectGetWidth(self.touchView.bounds) * UIScreen.mainScreen.scale *
-                    (getPrefFloat(@"video.resolution") / 100.0);
-    CGFloat height = CGRectGetHeight(self.touchView.bounds) * UIScreen.mainScreen.scale *
-                     (getPrefFloat(@"video.resolution") / 100.0);
-    CMRotationRate rate = self.motionManager.deviceMotion.rotationRate;
-    CGFloat deltaX, deltaY;
-    if (self.gyroSwapAxis) {
-        deltaX = rate.y / (M_PI * 90.0) * width * factor * self.gyroInvertX;
-        deltaY = -rate.x / (M_PI * 180.0) * height * factor;
-    } else {
-        deltaX = rate.x / (M_PI * 180.0) * width * factor * self.gyroInvertX;
-        deltaY = rate.y / (M_PI * 90.0) * height * factor;
-    }
-    horizon_control_mouse_motion(deltaX, deltaY);
-    self.gyroLastFrameTime = now;
-}
-
-- (void)applyHostedResolution {
-    UIView *gameView = self.childViewControllers.lastObject.view;
-    if (!gameView) return;
-    CGFloat scale = UIScreen.mainScreen.scale * (getPrefFloat(@"video.resolution") / 100.0);
-    if (scale <= 0.0) return;
-    // Winit's embedded view is the drawable owner. Set its backing scale rather than
-    // resizing Amethyst's touch/layout coordinates; UIKit will resize the backing layer.
-    gameView.contentScaleFactor = scale;
-    gameView.layer.contentsScale = scale;
-}
-
 - (void)refreshPreferences {
     self.inputTextField.autocorrectionType = getPrefBool(@"debug.debug_auto_correction")
         ? UITextAutocorrectionTypeDefault : UITextAutocorrectionTypeNo;
-    self.controlsView.frame = getSafeArea(self.touchView.bounds);
+    self.controlsView.frame = getSafeArea(self.view.bounds);
     [self.controlsView hideViewFromCapture:getPrefBool(@"control.recording_hide")];
-    self.shouldTriggerHaptic = !getPrefBool(@"control.disable_haptics");
-    self.mouseSpeed = getPrefFloat(@"control.mouse_speed") / 100.0;
-    self.mouseScale = getPrefFloat(@"control.mouse_scale") / 100.0;
-    self.virtualMouseEnabled = getPrefBool(@"control.virtmouse_enable");
-    [self updateHostedGyroscopeSettings];
-    self.keyboardLongPressGesture.enabled = YES;
-    if (@available(iOS 15.0, tvOS 15.0, *)) {
-        if (self.inputDisplayLink) {
-            self.inputDisplayLink.preferredFrameRateRange = getPrefBool(@"video.max_framerate")
-                ? CAFrameRateRangeMake(30, 120, 120) : CAFrameRateRangeMake(30, 60, 60);
-        }
-    }
-    [self updateHostedMouseVisibility];
     [self setNeedsUpdateOfHomeIndicatorAutoHidden];
     [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
     [self setNeedsStatusBarAppearanceUpdate];
     UIView *gameView = self.childViewControllers.lastObject.view;
-    [self applyHostedResolution];
     if (@available(iOS 16.0, tvOS 16.0, *)) {
         if ([gameView.layer isKindOfClass:CAMetalLayer.class]) {
             BOOL enabled = getPrefBool(@"video.performance_hud");
@@ -749,27 +381,11 @@ static volatile int32_t RLMAmethystSetupFormReady;
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    CGRect availableBounds = self.view.bounds;
-    availableBounds.size.height = MAX(120.0, CGRectGetHeight(availableBounds) - self.keyboardOverlap);
-    self.gameRootView.frame = CGRectMake(0, 0, availableBounds.size.width + 30.0, availableBounds.size.height);
-    self.touchView.frame = CGRectMake(0, 0, availableBounds.size.width, availableBounds.size.height);
-    self.surfaceView.frame = self.touchView.frame;
-    self.controlsView.frame = getSafeArea(self.touchView.bounds);
-    self.hostedLogOutputView.navController.view.frame = self.gameRootView.bounds;
+    self.touchView.frame = self.view.bounds;
+    self.surfaceView.frame = self.view.bounds;
+    self.controlsView.frame = getSafeArea(self.view.bounds);
     UIViewController *gameController = self.childViewControllers.lastObject;
-    if (gameController) {
-        gameController.view.frame = self.touchView.bounds;
-        [self applyHostedResolution];
-    }
-    if (!self.mouseCursorInitialized && CGRectGetWidth(self.touchView.bounds) > 0.0 && CGRectGetHeight(self.touchView.bounds) > 0.0) {
-        self.mouseCursorPoint = CGPointMake(CGRectGetMidX(self.touchView.bounds), CGRectGetMidY(self.touchView.bounds));
-        self.mouseCursorInitialized = YES;
-    }
-    self.mouseCursorPoint = CGPointMake(
-        MIN(MAX(0.0, self.mouseCursorPoint.x), CGRectGetWidth(self.touchView.bounds)),
-        MIN(MAX(0.0, self.mouseCursorPoint.y), CGRectGetHeight(self.touchView.bounds)));
-    self.mousePointerView.frame = CGRectMake(self.mouseCursorPoint.x, self.mouseCursorPoint.y,
-        18.0 * self.mouseScale, 27.0 * self.mouseScale);
+    if (gameController) gameController.view.frame = self.touchView.bounds;
 }
 
 - (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
@@ -809,14 +425,6 @@ static volatile int32_t RLMAmethystSetupFormReady;
     textField.text = @"";
     [textField resignFirstResponder];
     return YES;
-}
-
-- (void)hostedKeyboardLongPress:(UILongPressGestureRecognizer *)gesture {
-    if (!rlmlHorizonControlsActive) return;
-    if (gesture.state == UIGestureRecognizerStateBegan) {
-        [self.inputTextField becomeFirstResponder];
-        if (self.shouldTriggerHaptic) [self.mediumHaptic impactOccurred];
-    }
 }
 
 - (void)controlDown:(ControlButton *)button {
@@ -905,10 +513,7 @@ static volatile int32_t RLMAmethystSetupFormReady;
 @end
 
 static __weak RLMSurfaceHostViewController *rlmlGameplayHost;
-
-UIViewController *RLMLauncher_activeGameplayHost(void) {
-    return RLMActiveSurfaceHost;
-}
+static BOOL rlmlHorizonControlsActive = NO;
 
 bool RLMLauncher_horizonControlsActive(void) {
     return rlmlHorizonControlsActive;
@@ -1017,13 +622,10 @@ void RLMLauncher_showHostedGameplay(void) {
         host.view.userInteractionEnabled = YES;
         host.controlsView.hidden = NO;
         [host refreshPreferences];
-        [host updateHostedAudioSettings];
-        UIApplication.sharedApplication.idleTimerDisabled = YES;
         LauncherNavigationController *navigation = RLMFindLauncherNavigationController(UIWindow.mainWindow.rootViewController);
         [navigation setNavigationBarHidden:YES animated:NO];
         [navigation setToolbarHidden:YES animated:NO];
         rlmlHorizonControlsActive = YES;
-        [host setNeedsUpdateOfPrefersPointerLocked];
         UIViewController *winitController = host.childViewControllers.lastObject;
         [winitController.view becomeFirstResponder];
     });
@@ -1074,7 +676,6 @@ void RLMLauncher_embedWinitController(void *rawController) {
         // Its flexible autoresizing then follows Amethyst's gameplay area, not Horizon's
         // detached logical UIWindow/screen geometry.
         gameView.frame = host.touchView.bounds;
-        [host.touchView bringSubviewToFront:host.mousePointerView];
         host.controlsView.frame = getSafeArea(host.view.bounds);
         host.controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         host.controlsView.multipleTouchEnabled = YES;
@@ -1086,8 +687,7 @@ void RLMLauncher_embedWinitController(void *rawController) {
         [host refreshPreferences];
         for (UIGestureRecognizer *gesture in host.touchView.gestureRecognizers) {
             // Keep Amethyst's right-edge navigation gesture; Winit owns gameplay touch input.
-            if (gesture != host.edgeGesture &&
-                gesture != host.keyboardLongPressGesture) gesture.enabled = NO;
+            if (gesture != host.edgeGesture) gesture.enabled = NO;
         }
         // Keep launcher preferences in launcher mode until Step::Done promotes the host.
         rlmlHorizonControlsActive = NO;
@@ -1102,7 +702,6 @@ void RLMLauncher_returnToLauncher(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         RLMSurfaceHostViewController *host = rlmlGameplayHost;
         [host releaseAllControls];
-        UIApplication.sharedApplication.idleTimerDisabled = host.previousIdleTimerDisabled;
         [host.amethystNavigationMenu invalidate];
         rlmlHorizonControlsActive = NO;
         host.controlsView.hidden = YES;
@@ -1206,11 +805,11 @@ void RLMLauncher_returnToLauncher(void) {
         showDialog(@"Asset import incomplete", message);
         return;
     }
-    // Successful import -> fresh backend readiness check; do not fake ready. No modal in front.
-    RLMLauncher_refreshPlayEnabled();
+    // Don't leave a modal success alert in front of the engine as it begins creating its view.
+    if (horizon_launch_game) horizon_launch_game();
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    showDialog(@"Import cancelled", @"RLMLauncher needs its game data archives to continue. Tap Install again to import them.");
+    showDialog(@"Import cancelled", @"RLMLauncher needs its game data archives to continue. Tap Play again to import them.");
 }
 @end
 
@@ -1253,14 +852,6 @@ void RLMLauncher_showRestartNotice(void) {
     showDialog(@"Restart required", @"A fresh app launch is required before another Minecraft session. Close and reopen RLMLauncher to play again.");
 }
 
-// Re-query real backend readiness and refresh Play/Install on the native Amethyst launcher.
-void RLMLauncher_refreshPlayEnabled(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        LauncherNavigationController *navigation = RLMFindLauncherNavigationController(UIWindow.mainWindow.rootViewController);
-        [navigation refreshPlayEnabled];
-    });
-}
-
 int32_t RLMLauncher_takeAmethystSetupAction(void) {
     return __atomic_exchange_n(&RLMAmethystSetupAction, 0, __ATOMIC_SEQ_CST);
 }
@@ -1295,7 +886,7 @@ void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const 
             RLMLauncher_showHostedGameplay();
             return;
         }
-        if (state == 1 || state == 2 || state == 3) {
+        if (state == 2 || state == 3) {
             if (RLMAmethystSetupAlert) {
                 [RLMAmethystSetupAlert dismissViewControllerAnimated:NO completion:nil];
                 RLMAmethystSetupAlert = nil;
@@ -1332,24 +923,26 @@ void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const 
             }]];
         };
         switch (state) {
+            case 1: case 2: case 3:
+                addAction(@"Settings", UIAlertActionStyleDefault, 6);
+                addAction(@"Diagnostics", UIAlertActionStyleDefault, 3);
+                break;
             case 4:
-                // Amethyst owns recovery; no Horizon diagnostics/import UI.
-                // "Try Again" reaches the existing backend downloader (and is retryable after cancellation/failure).
-                [alert addAction:[UIAlertAction actionWithTitle:@"Try Again" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-                    if (horizon_request_download) horizon_request_download();
-                    RLMAmethystSetupState = -1;
-                    RLMAmethystSetupAlert = nil;
-                }]];
+                addAction(@"Try Again", UIAlertActionStyleDefault, 1);
+                addAction(@"Import Files", UIAlertActionStyleDefault, 2);
+                addAction(@"Diagnostics", UIAlertActionStyleDefault, 3);
                 break;
             case 6:
                 addAction(@"Try Again", UIAlertActionStyleDefault, 1);
                 addAction(@"Back", UIAlertActionStyleCancel, 4);
                 addAction(@"Play Offline", UIAlertActionStyleDefault, 5);
+                addAction(@"Diagnostics", UIAlertActionStyleDefault, 3);
                 break;
             case 7:
                 addAction(@"Sign in with Microsoft", UIAlertActionStyleDefault, 7);
                 addAction(@"Sign in with Ely.by", UIAlertActionStyleDefault, 8);
                 addAction(@"Play Offline", UIAlertActionStyleDefault, 9);
+                addAction(@"Import Game Files", UIAlertActionStyleDefault, 2);
                 break;
             case 8:
                 addAction(@"Play Offline", UIAlertActionStyleDefault, 10);
@@ -1425,6 +1018,7 @@ void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const 
                 break;
             }
             default:
+                addAction(@"Diagnostics", UIAlertActionStyleDefault, 3);
                 break;
         }
         RLMAmethystSetupAlert = alert;
@@ -1432,10 +1026,10 @@ void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const 
     });
 }
 
-void RLMLauncher_updateAmethystDownloadProgress(uint64_t done, uint64_t total, uint64_t files, uint64_t files_total, uint64_t downloaded_bytes) {
+void RLMLauncher_updateAmethystDownloadProgress(uint64_t done, uint64_t total) {
     dispatch_async(dispatch_get_main_queue(), ^{
         LauncherNavigationController *navigation = RLMFindLauncherNavigationController(UIWindow.mainWindow.rootViewController);
-        [navigation updateHostedDownloadProgress:done total:total files:files filesTotal:files_total downloadedBytes:downloaded_bytes];
+        [navigation updateHostedDownloadProgress:done total:total];
     });
 }
 void RLMLauncher_finishAmethystDownloadProgress(void) {

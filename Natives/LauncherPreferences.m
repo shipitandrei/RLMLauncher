@@ -32,19 +32,12 @@ BOOL configureGameDirectory(NSString *instanceName) {
         NSLog(@"[Instances] Failed to create %@: %@", instancePath, error);
         return NO;
     }
-    NSString *previousDirectory = NSFileManager.defaultManager.currentDirectoryPath;
+    setPrefObject(@"general.game_directory", instanceName);
+    setenv("GAME_DIR", instancePath.fileSystemRepresentation, 1);
     if (![NSFileManager.defaultManager changeCurrentDirectoryPath:instancePath]) {
         NSLog(@"[Instances] Failed to change cwd to %@", instancePath);
         return NO;
     }
-    if (setenv("GAME_DIR", instancePath.fileSystemRepresentation, 1) != 0) {
-        NSLog(@"[Instances] Failed to update GAME_DIR for %@", instancePath);
-        if (previousDirectory.length) [NSFileManager.defaultManager changeCurrentDirectoryPath:previousDirectory];
-        return NO;
-    }
-    // Commit the selected-instance preference only after the process has switched
-    // to the target directory successfully.
-    setPrefObject(@"general.game_directory", instanceName);
     toggleIsolatedPref(NO);
     return YES;
 }

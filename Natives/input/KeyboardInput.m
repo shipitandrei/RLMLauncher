@@ -1,6 +1,5 @@
 #import "KeyboardInput.h"
-#import "../utils.h"
-#import "../ios_uikit_bridge.h"
+#import "../utils.h"\n#import "../ios_uikit_bridge.h"
 
 #include "../glfw_keycodes.h"
 
