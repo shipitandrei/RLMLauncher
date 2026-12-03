@@ -27,6 +27,7 @@ void horizon_control_stick(float x, float y);
 void horizon_control_scroll(float x, float y);
 void horizon_control_button(uint32_t button, bool down);
 void horizon_control_tap(uint32_t button);
+void horizon_control_virtual_mouse_toggle(void);
 void horizon_control_key(int32_t keycode, bool down);
 void horizon_control_text(const char *text);
 

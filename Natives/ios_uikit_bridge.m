@@ -2,6 +2,9 @@
 #import "SceneDelegate.h"
 #import "LauncherSplitViewController.h"
 #import "LauncherPreferencesViewController.h"
+#import "AmethystNavigationMenu.h"
+#import "CustomControlsViewController.h"
+#import "PLLogOutputView.h"
 #import "LauncherPreferences.h"
 #import "DownloadProgressViewController.h"
 #import "MinecraftResourceDownloadTask.h"
@@ -14,6 +17,7 @@
 #import "customcontrols/ControlDrawer.h"
 #import "customcontrols/ControlSubButton.h"
 #include "glfw_keycodes.h"
+#include <stdint.h>
 #import <objc/message.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -56,14 +60,19 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 
 @interface RLMSurfaceHostViewController : UIViewController <UITextFieldDelegate, UIGestureRecognizerDelegate>
 @property(nonatomic) UIView *touchView;
+@property(nonatomic) UIView *rootView;
 @property(nonatomic) UIView *surfaceView;
 @property(nonatomic) UIScreenEdgePanGestureRecognizer *edgeGesture;
 @property(nonatomic) ControlLayout *controlsView;
 @property(nonatomic) BOOL controlsHidden;
 @property(nonatomic) UITextField *inputTextField;
+@property(nonatomic) CGFloat keyboardAvoidanceHeight;
 @property(nonatomic) NSMutableArray<ControlButton *> *swipeableButtons;
+@property(nonatomic) AmethystNavigationMenu *navigationMenu;
+@property(nonatomic) PLLogOutputView *logOutputView;
 @property(nonatomic) ControlButton *swipingButton;
 - (instancetype)initWithMetadata:(NSDictionary *)metadata;
+- (void)didSelectMenuItem:(int)item;
 - (void)controlDown:(ControlButton *)button;
 - (void)controlUpInside:(ControlButton *)button;
 - (void)controlUpOutside:(ControlButton *)button;
@@ -72,6 +81,7 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 - (void)finishControl:(ControlButton *)button outside:(BOOL)outside;
 - (void)performControl:(ControlButton *)button pressed:(BOOL)pressed;
 - (void)refreshPreferences;
+- (void)applyGameplayViewport;
 - (void)releaseAllControls;
 - (void)setControlsHidden:(BOOL)hidden;
 - (BOOL)isHideControlsButton:(UIView *)view;
@@ -94,23 +104,16 @@ static char RLMControlOriginalHiddenKey;
 - (instancetype)initWithMetadata:(NSDictionary *)metadata {
     self = [self init];
     if (self) {
+        _rootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width + 30.0, self.view.bounds.size.height)];
+        _rootView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view addSubview:_rootView];
         _touchView = [[UIView alloc] initWithFrame:self.view.bounds];
         _touchView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _touchView.multipleTouchEnabled = YES;
         self.view.multipleTouchEnabled = YES;
-        [self.view addSubview:_touchView];
+        [_rootView addSubview:_touchView];
         _surfaceView = [[UIView alloc] initWithFrame:self.view.bounds];
         _surfaceView.hidden = YES;
-        _edgeGesture = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(handleRightEdgeSettings:)];
-        _edgeGesture.edges = UIRectEdgeRight;
-        _edgeGesture.delegate = self;
-        // Once the right-edge swipe is recognized, keep it out of Horizon's touch stream.
-        // Otherwise the same finger can both rotate the camera and open a modal controller.
-        _edgeGesture.cancelsTouchesInView = YES;
-        _edgeGesture.allowedTouchTypes = @[@(UITouchTypeDirect)];
-        // Attach to the actual gameplay surface. A recognizer on the host controller's
-        // outer view was being bypassed/competed with by the embedded Winit child view.
-        [_touchView addGestureRecognizer:_edgeGesture];
         _controlsView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.bounds)];
         _controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _controlsView.multipleTouchEnabled = YES;
@@ -131,7 +134,16 @@ static char RLMControlOriginalHiddenKey;
                 [_swipeableButtons addObject:button];
             }
         }
-        [self.view addSubview:_controlsView];
+        [_rootView addSubview:_controlsView];
+        _logOutputView = [[PLLogOutputView alloc] initWithFrame:self.view.bounds];
+        _logOutputView.navController.additionalSafeAreaInsets = self.view.safeAreaInsets;
+        [self addChildViewController:_logOutputView.navController];
+        [_rootView addSubview:_logOutputView.navController.view];
+        [_logOutputView.navController didMoveToParentViewController:self];
+        _navigationMenu = [[AmethystNavigationMenu alloc] initWithOwner:self rootView:_rootView
+            touchView:_touchView controlsView:_controlsView logOutputView:_logOutputView];
+        [_navigationMenu setup];
+        _edgeGesture = _navigationMenu.edgeGesture;
         RLMActiveSurfaceHost = self;
 
         // Keep Amethyst's legacy keyboard control working in the hosted view. The field stays
@@ -150,6 +162,10 @@ static char RLMControlOriginalHiddenKey;
         _inputTextField.textContentType = nil;
         _inputTextField.returnKeyType = UIReturnKeyDone;
         [self.view addSubview:_inputTextField];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+            selector:@selector(keyboardFrameWillChange:) name:UIKeyboardWillChangeFrameNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+            selector:@selector(keyboardWillHide:) name:UIKeyboardWillHideNotification object:nil];
         [self refreshPreferences];
     }
     return self;
@@ -165,29 +181,36 @@ static char RLMControlOriginalHiddenKey;
     return NO;
 }
 
-- (void)handleRightEdgeSettings:(UIScreenEdgePanGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded) return;
-    CGPoint translation = [gesture translationInView:self.touchView];
-    CGPoint velocity = [gesture velocityInView:self.touchView];
-    // Right-edge gestures travel inward (negative X). Require a deliberate swipe, but
-    // don't depend solely on a large translation which can be truncated on fast swipes.
-    if (translation.x > -35.0 && velocity.x > -250.0) return;
-    UIViewController *presented = self.presentedViewController;
-    if (presented != nil) return;
-
-    [self releaseAllControls];
-    [self.inputTextField resignFirstResponder];
-    LauncherPreferencesViewController *settings = [[LauncherPreferencesViewController alloc] init];
-    settings.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeHostedSettings:)];
-    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
-    navigation.modalPresentationStyle = UIModalPresentationFullScreen;
-    [self presentViewController:navigation animated:YES completion:nil];
-}
-
-- (void)closeHostedSettings:(id)sender {
-    (void)sender;
-    [self dismissViewControllerAnimated:YES completion:nil];
+- (void)didSelectMenuItem:(int)item {
+    switch (item) {
+        case 0:
+            [self.navigationMenu actionForceClose];
+            break;
+        case 1:
+            [self.logOutputView actionToggleLogOutput];
+            break;
+        case 2: {
+            [self.navigationMenu closeMenu];
+            [self.controlsView removeAllButtons];
+            CustomControlsViewController *vc = [[CustomControlsViewController alloc] init];
+            vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
+            vc.setDefaultCtrl = ^(NSString *name) {
+                if (PLProfiles.current.selectedProfile[@"defaultTouchCtrl"])
+                    PLProfiles.current.selectedProfile[@"defaultTouchCtrl"] = name;
+                else
+                    setPrefObject(@"control.default_ctrl", name);
+            };
+            vc.getDefaultCtrl = ^{ return [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"]; };
+            [self presentViewController:vc animated:NO completion:nil];
+            break;
+        }
+        case 3: {
+            [self.navigationMenu closeMenu];
+            LauncherPreferencesViewController *settings = [[LauncherPreferencesViewController alloc] init];
+            [self presentViewController:settings animated:YES completion:nil];
+            break;
+        }
+    }
 }
 
 // ControlButton's legacy pass-through mode forwards touches to currentVC(). In the hosted
@@ -269,15 +292,15 @@ static char RLMControlOriginalHiddenKey;
 }
 
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
-    return UIRectEdgeBottom | UIRectEdgeRight;
+    return [self.navigationMenu preferredScreenEdgesDeferringSystemGestures];
 }
 
 - (BOOL)prefersHomeIndicatorAutoHidden {
-    return getPrefBool(@"debug.debug_hide_home_indicator");
+    return [self.navigationMenu prefersHomeIndicatorAutoHidden];
 }
 
 - (BOOL)prefersStatusBarHidden {
-    return YES;
+    return [self.navigationMenu prefersStatusBarHidden];
 }
 
 - (void)refreshPreferences {
@@ -298,13 +321,66 @@ static char RLMControlOriginalHiddenKey;
     }
 }
 
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    self.touchView.frame = self.view.bounds;
-    self.surfaceView.frame = self.view.bounds;
-    self.controlsView.frame = getSafeArea(self.view.bounds);
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)applyGameplayViewport {
+    CGRect bounds = self.view.bounds;
+    CGFloat bottomInset = getPrefBool(@"control.keyboard_resize_game_view")
+        ? MIN(self.keyboardAvoidanceHeight, MAX(0.0, CGRectGetHeight(bounds) - 1.0)) : 0.0;
+    CGRect gameplayBounds = CGRectMake(CGRectGetMinX(bounds), CGRectGetMinY(bounds),
+        CGRectGetWidth(bounds), CGRectGetHeight(bounds) - bottomInset);
+    self.touchView.frame = gameplayBounds;
+    self.surfaceView.frame = bounds;
+    self.controlsView.frame = getSafeArea(self.touchView.bounds);
     UIViewController *gameController = self.childViewControllers.lastObject;
     if (gameController) gameController.view.frame = self.touchView.bounds;
+}
+
+- (void)keyboardFrameWillChange:(NSNotification *)notification {
+    if (!getPrefBool(@"control.keyboard_resize_game_view") || !self.inputTextField.isFirstResponder) {
+        self.keyboardAvoidanceHeight = 0.0;
+    } else {
+        CGRect screenFrame = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+        CGRect keyboardFrame = [self.view convertRect:screenFrame fromView:nil];
+        CGRect intersection = CGRectIntersection(self.view.bounds, keyboardFrame);
+        // Only resize for a keyboard docked to the bottom edge. Floating iPad keyboards
+        // should not unexpectedly shrink or move the whole game viewport.
+        BOOL dockedToBottom = !CGRectIsNull(intersection) &&
+            CGRectGetMaxY(intersection) >= CGRectGetMaxY(self.view.bounds) - 1.0;
+        self.keyboardAvoidanceHeight = dockedToBottom
+            ? MAX(0.0, CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(intersection)) : 0.0;
+    }
+
+    NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    UIViewAnimationCurve curve = [notification.userInfo[UIKeyboardAnimationCurveUserInfoKey] integerValue];
+    UIViewAnimationOptions options = (UIViewAnimationOptions)(curve << 16) | UIViewAnimationOptionBeginFromCurrentState;
+    [UIView animateWithDuration:duration delay:0.0 options:options animations:^{
+        [self applyGameplayViewport];
+        [self.view layoutIfNeeded];
+    } completion:nil];
+}
+
+- (void)keyboardWillHide:(NSNotification *)notification {
+    self.keyboardAvoidanceHeight = 0.0;
+    NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    UIViewAnimationCurve curve = [notification.userInfo[UIKeyboardAnimationCurveUserInfoKey] integerValue];
+    UIViewAnimationOptions options = (UIViewAnimationOptions)(curve << 16) | UIViewAnimationOptionBeginFromCurrentState;
+    [UIView animateWithDuration:duration delay:0.0 options:options animations:^{
+        [self applyGameplayViewport];
+        [self.view layoutIfNeeded];
+    } completion:nil];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self applyGameplayViewport];
+}
+
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [self.navigationMenu viewWillTransitionToSize:CGRectMake(0, 0, size.width, size.height)];
 }
 
 - (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
@@ -420,6 +496,7 @@ static char RLMControlOriginalHiddenKey;
                 break;
             case -3: horizon_control_button(2, pressed); break;
             case -4: horizon_control_button(3, pressed); break;
+            case -5: if (!pressed) horizon_control_virtual_mouse_toggle(); break;
             case -6: if (pressed) horizon_control_tap(6); break;
             case -7: if (!pressed) horizon_control_scroll(0.0f, -1.0f); break;
             case -8: if (!pressed) horizon_control_scroll(0.0f, 1.0f); break;
@@ -539,10 +616,10 @@ void RLMLauncher_embedWinitController(void *rawController) {
         // Its flexible autoresizing then follows Amethyst's gameplay area, not Horizon's
         // detached logical UIWindow/screen geometry.
         gameView.frame = host.touchView.bounds;
-        host.controlsView.frame = getSafeArea(host.view.bounds);
+        [host applyGameplayViewport];
         host.controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         host.controlsView.multipleTouchEnabled = YES;
-        [host.view bringSubviewToFront:host.controlsView];
+        [host.rootView bringSubviewToFront:host.controlsView];
         gameView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         gameView.backgroundColor = UIColor.blackColor;
         ((UIView *)host.surfaceView).hidden = YES;
@@ -717,13 +794,16 @@ int32_t RLMLauncher_takeAmethystSetupForm(char *first, size_t firstCapacity, cha
     return 1;
 }
 
-void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const char *rawDetail, double progress) {
+void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const char *rawDetail, double progress, uint64_t downloadedBytes, uint64_t totalBytes) {
     NSString *title = rawTitle ? [NSString stringWithUTF8String:rawTitle] : @"Minecraft setup";
     NSString *detail = rawDetail ? [NSString stringWithUTF8String:rawDetail] : @"";
-    if (state == 2 && progress >= 0.0) detail = [detail stringByAppendingFormat:@"\n%.0f%%", MIN(100.0, MAX(0.0, progress * 100.0))];
+    if ((state == 2 || state == 3) && progress >= 0.0) detail = [detail stringByAppendingFormat:@"\n%.0f%%", MIN(100.0, MAX(0.0, progress * 100.0))];
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *root = UIWindow.mainWindow.rootViewController;
-        if (state == 2) {
+        // Download and preparation are both backend setup stages. Keep the same native
+        // Amethyst progress controller visible across the transition; Horizon's frontend
+        // remains hidden until setup reports Done (state 5).
+        if (state == 2 || state == 3) {
             UIViewController *presenter = root;
             while (presenter.presentedViewController) presenter = presenter.presentedViewController;
             if (!RLMHorizonDownloadController) {
@@ -731,24 +811,43 @@ void RLMLauncher_updateAmethystSetup(int32_t state, const char *rawTitle, const 
                 RLMHorizonDownloadTask.textProgress = [NSProgress new];
                 RLMHorizonDownloadTask.textProgress.kind = NSProgressKindFile;
                 RLMHorizonDownloadTask.textProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
-                [RLMHorizonDownloadTask.textProgress setUserInfoObject:@"Downloading Minecraft" forKey:@"NSProgressLocalizedDescriptionKey"];
+                [RLMHorizonDownloadTask.textProgress setUserInfoObject:title forKey:@"NSProgressLocalizedDescriptionKey"];
                 RLMHorizonDownloadTask.progress = [NSProgress new];
-                RLMHorizonDownloadTask.fileList = [NSMutableArray arrayWithObject:@"Minecraft game files"];
+                RLMHorizonDownloadTask.fileList = [NSMutableArray arrayWithObject:(state == 3 ? @"Preparing game resources" : @"Minecraft game files")];
                 NSProgress *fileProgress = [NSProgress progressWithTotalUnitCount:1000];
                 fileProgress.kind = NSProgressKindFile;
-                fileProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
+                fileProgress.fileOperationKind = (state == 3 ? NSProgressFileOperationKindCopying : NSProgressFileOperationKindDownloading);
                 RLMHorizonDownloadTask.progressList = [NSMutableArray arrayWithObject:fileProgress];
-                RLMHorizonDownloadTask.textProgress.totalUnitCount = 1000;
-                [RLMHorizonDownloadTask.textProgress addChild:fileProgress withPendingUnitCount:1000];
+                int64_t progressUnits = (state == 2 && totalBytes > 0) ? (int64_t)MIN(totalBytes, (uint64_t)INT64_MAX) : 1000;
+                fileProgress.totalUnitCount = progressUnits;
+                RLMHorizonDownloadTask.textProgress.totalUnitCount = progressUnits;
+                [RLMHorizonDownloadTask.textProgress addChild:fileProgress withPendingUnitCount:progressUnits];
                 RLMHorizonDownloadController = [[DownloadProgressViewController alloc] initWithTask:RLMHorizonDownloadTask];
                 UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:RLMHorizonDownloadController];
                 navigation.modalPresentationStyle = UIModalPresentationFullScreen;
                 if (RLMAmethystSetupAlert) { [RLMAmethystSetupAlert dismissViewControllerAnimated:NO completion:nil]; RLMAmethystSetupAlert = nil; }
                 if (presenter && !presenter.isBeingDismissed) [presenter presentViewController:navigation animated:YES completion:nil];
             }
+            BOOL stageChanged = RLMAmethystSetupState != state;
             RLMAmethystSetupState = state;
-            double fraction = progress >= 0.0 ? MIN(1.0, MAX(0.0, progress)) : 0.0;
-            ((NSProgress *)RLMHorizonDownloadTask.progressList.firstObject).completedUnitCount = (int64_t)llround(fraction * 1000.0);
+            [RLMHorizonDownloadTask.textProgress setUserInfoObject:title forKey:@"NSProgressLocalizedDescriptionKey"];
+            if (stageChanged) {
+                RLMHorizonDownloadTask.fileList[0] = (state == 3 ? @"Preparing game resources" : @"Minecraft game files");
+                ((NSProgress *)RLMHorizonDownloadTask.progressList.firstObject).fileOperationKind = (state == 3 ? NSProgressFileOperationKindCopying : NSProgressFileOperationKindDownloading);
+                [RLMHorizonDownloadController.tableView reloadData];
+            }
+            NSProgress *stageProgress = (NSProgress *)RLMHorizonDownloadTask.progressList.firstObject;
+            if (state == 2 && totalBytes > 0) {
+                int64_t byteTotal = (int64_t)MIN(totalBytes, (uint64_t)INT64_MAX);
+                stageProgress.totalUnitCount = byteTotal;
+                RLMHorizonDownloadTask.textProgress.totalUnitCount = byteTotal;
+                stageProgress.completedUnitCount = (int64_t)MIN(downloadedBytes, totalBytes);
+            } else {
+                stageProgress.totalUnitCount = 1000;
+                RLMHorizonDownloadTask.textProgress.totalUnitCount = 1000;
+                double fraction = progress >= 0.0 ? MIN(1.0, MAX(0.0, progress)) : 0.0;
+                stageProgress.completedUnitCount = (int64_t)llround(fraction * 1000.0);
+            }
             [RLMHorizonDownloadTask.textProgress setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
             [(NSProgress *)RLMHorizonDownloadTask.progressList.firstObject setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
             return;

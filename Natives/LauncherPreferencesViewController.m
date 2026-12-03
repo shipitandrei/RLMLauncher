@@ -219,6 +219,12 @@
                 @"canDismissWithSwipe": @NO,
                 @"class": LauncherPrefContCfgViewController.class
             },
+            @{@"key": @"keyboard_resize_game_view",
+                @"icon": @"keyboard",
+                @"hasDetail": @YES,
+                @"type": self.typeSwitch,
+                @"enableCondition": whenNotInGame
+            },
             @{@"key": @"hardware_hide",
                 @"icon": @"eye.slash",
                 @"hasDetail": @YES,
@@ -380,10 +386,22 @@
     UIEdgeInsets insets = self.tableView.safeAreaInsets;
     CGFloat contentWidth = MAX(0.0, width - insets.left - insets.right - 32.0);
     CGSize textSize = [label sizeThatFits:CGSizeMake(contentWidth, CGFLOAT_MAX)];
-    CGFloat height = MAX(52.0, textSize.height + 28.0);
+
+    // UITableView's tableFooterView normally sits immediately after the last row.
+    // When the settings list is shorter than the screen, expand the footer to fill
+    // the remaining viewport so the closing line stays at the bottom of the page.
+    CGFloat oldFooterHeight = CGRectGetHeight(footer.frame);
+    CGFloat rowsContentHeight = MAX(0.0, self.tableView.contentSize.height - oldFooterHeight);
+    UIEdgeInsets contentInsets = self.tableView.adjustedContentInset;
+    CGFloat visibleHeight = MAX(0.0, CGRectGetHeight(self.tableView.bounds)
+        - contentInsets.top - contentInsets.bottom);
+    CGFloat minimumHeight = MAX(52.0, textSize.height + 28.0);
+    CGFloat height = MAX(minimumHeight, visibleHeight - rowsContentHeight);
+
     CGSize oldSize = footer.frame.size;
     footer.frame = CGRectMake(0, 0, width, height);
-    label.frame = CGRectMake(insets.left + 16.0, 14.0, contentWidth, textSize.height);
+    label.frame = CGRectMake(insets.left + 16.0,
+        MAX(14.0, height - textSize.height - 14.0), contentWidth, textSize.height);
     if (!CGSizeEqualToSize(oldSize, footer.frame.size)) {
         self.tableView.tableFooterView = footer;
     }

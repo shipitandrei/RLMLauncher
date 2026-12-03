@@ -101,6 +101,7 @@ add_executable(RLMLauncher
   AccountListViewController.m
   AccountListViewController+Ely.m
   AppDelegate.m
+  AmethystNavigationMenu.m
   CustomControlsViewController.m
   CustomControlsViewController+UndoManager.m
   DownloadProgressViewController.m
@@ -128,7 +129,9 @@ add_executable(RLMLauncher
   SceneExternalDelegate.m
   ios_uikit_bridge.m
   utils.m
+  resources/default.json
 )
+set_source_files_properties(resources/default.json PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 
 if("${CMAKE_HOST_SYSTEM_NAME}" MATCHES "Linux|^GNU$|Android")
 target_sources(RLMLauncher PUBLIC non_darwin_utils.m)

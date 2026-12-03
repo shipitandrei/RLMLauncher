@@ -56,6 +56,12 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
             progressView.fractionCompleted = progress.fractionCompleted;
             if (progress.finished) {
                 [progressView transitionCompletedLayerToVisible:YES animated:NO haptic:NO];
+            } else {
+                // A single Amethyst progress row is reused across download and preparation.
+                // When a completed download hands off to preparation, return the same native
+                // indicator to its running state instead of leaving its completed ring visible.
+                [progressView transitionCompletedLayerToVisible:NO animated:NO haptic:NO];
+                [progressView transitionRunningLayerToVisible:YES animated:NO];
             }
         });
     } else if (context == TotalProgressObserverContext) {

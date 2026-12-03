@@ -37,6 +37,7 @@
             @"gesture_hotbar": @YES,
             @"disable_haptics": @NO,
             @"slideable_hotbar": @NO,
+            @"keyboard_resize_game_view": @NO,
             @"press_duration": @(400),
             @"button_scale": @(100),
             @"mouse_scale": @(100),
