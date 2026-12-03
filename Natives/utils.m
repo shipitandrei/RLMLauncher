@@ -284,3 +284,7 @@ JITFlags DeviceGetJITFlags(BOOL refresh) {
 BOOL DeviceHasJITFlags(JITFlags flags) {
     return (DeviceGetJITFlags(NO) & flags) == flags;
 }
+
+void CallbackBridge_nativeSendScroll(CGFloat xoffset, CGFloat yoffset) {
+    // Stub: scroll events are routed through Horizon input when active.
+}
