@@ -28,7 +28,7 @@
 @property(nonatomic) PickTextField* versionTextField;
 @property(nonatomic) UIButton* buttonInstall;
 @property(nonatomic) UIBarButtonItem* buttonInstallItem;
-@property(nonatomic) int profileSelectedAt;
+@property(nonatomic) NSInteger instanceSelectedAt;
 @property(nonatomic, strong) NSTimer *horizonLaunchPollTimer;
 @property(nonatomic) NSInteger horizonLaunchPollAttempts;
 @property(nonatomic, copy) NSDictionary *horizonLaunchExpectedAccount;
@@ -65,7 +65,7 @@
     }
     [self.versionTextField addTarget:self.versionTextField action:@selector(resignFirstResponder) forControlEvents:UIControlEventEditingDidEndOnExit];
     self.versionTextField.autoresizingMask = AUTORESIZE_MASKS;
-    self.versionTextField.placeholder = @"Specify version...";
+    self.versionTextField.placeholder = @"Select instance...";
     self.versionTextField.leftView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
     self.versionTextField.rightView = [[UIImageView alloc] initWithImage:[[UIImage imageNamed:@"SpinnerArrow"] _imageWithSize:CGSizeMake(30, 30)]];
     self.versionTextField.rightView.frame = CGRectMake(0, 0, self.versionTextField.frame.size.height * 0.9, self.versionTextField.frame.size.height * 0.9);
@@ -160,21 +160,40 @@
     self.buttonInstallItem.enabled = YES;
 }
 
-// Invoked by: startup, instance change event
+// The toolbar picker selects a game instance, not a Minecraft version. Horizon is
+// the one engine; each instance supplies its own mods, packs, saves and settings.
+- (NSArray<NSString *> *)availableInstanceNames {
+    NSString *instancesPath = [NSString stringWithFormat:@"%s/instances", getenv("AME_HOME")];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:instancesPath error:nil] ?: @[];
+    NSMutableArray<NSString *> *names = [NSMutableArray arrayWithObject:@"default"];
+    for (NSString *entry in entries) {
+        if ([entry isEqualToString:@"default"] || entry.length == 0 ||
+            [entry containsString:@"/"] || [entry containsString:@"\\"]) continue;
+        BOOL isDirectory = NO;
+        NSString *path = [instancesPath stringByAppendingPathComponent:entry];
+        if ([fm fileExistsAtPath:path isDirectory:&isDirectory] && isDirectory) [names addObject:entry];
+    }
+    [names sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        if ([a isEqualToString:@"default"]) return NSOrderedAscending;
+        if ([b isEqualToString:@"default"]) return NSOrderedDescending;
+        return [a localizedStandardCompare:b];
+    }];
+    return names;
+}
+
+// Invoked by startup, instance changes and profile-management compatibility hooks.
 - (void)reloadProfileList {
-    // Reload local version list
     [self fetchLocalVersionList];
-    // Reload launcher_profiles.json
     [PLProfiles updateCurrent];
     [self.versionPickerView reloadAllComponents];
-    // Reload selected profile info
-    self.profileSelectedAt = [PLProfiles.current.profiles.allKeys indexOfObject:PLProfiles.current.selectedProfileName];
-    if (self.profileSelectedAt == -1) {
-        // This instance has no profiles?
-        return;
-    }
-    [self.versionPickerView selectRow:self.profileSelectedAt inComponent:0 animated:NO];
-    [self pickerView:self.versionPickerView didSelectRow:self.profileSelectedAt inComponent:0];
+    NSArray<NSString *> *instances = [self availableInstanceNames];
+    NSString *selected = getPrefObject(@"general.game_directory") ?: @"default";
+    self.instanceSelectedAt = [instances indexOfObject:selected];
+    if (self.instanceSelectedAt == NSNotFound) self.instanceSelectedAt = 0;
+    [self.versionPickerView selectRow:self.instanceSelectedAt inComponent:0 animated:NO];
+    self.versionTextField.text = instances[self.instanceSelectedAt];
+    ((UIImageView *)self.versionTextField.leftView).image = [UIImage systemImageNamed:@"folder"];
 }
 
 #pragma mark - Options
@@ -471,11 +490,23 @@
 
 #pragma mark - UIPickerView stuff
 - (void)pickerView:(PLPickerView *)pickerView didSelectRow:(NSInteger)row inComponent:(NSInteger)component {
-    self.profileSelectedAt = row;
-    //((UIImageView *)self.versionTextField.leftView).image = [pickerView imageAtRow:row column:component];
-    ((UIImageView *)self.versionTextField.leftView).image = [pickerView imageAtRow:row column:component];
-    self.versionTextField.text = [self pickerView:pickerView titleForRow:row forComponent:component];
-    PLProfiles.current.selectedProfileName = self.versionTextField.text;
+    (void)component;
+    NSArray<NSString *> *instances = [self availableInstanceNames];
+    if (row < 0 || row >= instances.count) return;
+    NSString *instanceName = instances[row];
+    if (![instanceName isEqualToString:getPrefObject(@"general.game_directory")] &&
+        !configureGameDirectory(instanceName)) {
+        showDialog(localize(@"Error", nil), [NSString stringWithFormat:@"Could not activate instance %@", instanceName]);
+        [self reloadProfileList];
+        return;
+    }
+    self.instanceSelectedAt = row;
+    self.versionTextField.text = instanceName;
+    ((UIImageView *)self.versionTextField.leftView).image = [UIImage systemImageNamed:@"folder"];
+    [PLProfiles updateCurrent];
+    UIViewController *visible = self.viewControllers.lastObject;
+    if ([visible isKindOfClass:UITableViewController.class])
+        [[(UITableViewController *)visible tableView] reloadData];
 }
 
 - (NSInteger)numberOfComponentsInPickerView:(UIPickerView *)pickerView {

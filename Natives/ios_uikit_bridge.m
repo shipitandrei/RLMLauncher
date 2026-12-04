@@ -433,7 +433,10 @@ static char RLMControlOriginalHiddenKey;
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)textField {
-    textField.text = @"";
+    // Keep UIKit's editing buffer when the player dismisses the keyboard. Horizon keeps the
+    // focused game's text too; clearing this hidden field here desynchronizes the two, so the
+    // next Backspace only reaches an empty UIKit buffer instead of the existing text.
+    (void)textField;
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
@@ -502,7 +505,8 @@ static char RLMControlOriginalHiddenKey;
                     if (self.inputTextField.isFirstResponder) {
                         [self.inputTextField resignFirstResponder];
                     } else {
-                        self.inputTextField.text = @"";
+                        // Reuse the existing UIKit buffer when reopening the keyboard. The game
+                        // text was not cleared when editing ended, so neither should this mirror.
                         [self.inputTextField becomeFirstResponder];
                     }
                 }

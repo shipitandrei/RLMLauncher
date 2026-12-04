@@ -96,7 +96,6 @@ add_executable(RLMLauncher
   FileListViewController.m
   LauncherMenuViewController.m
   LauncherNavigationController.m
-  LauncherNewsViewController.m
   LauncherPreferences.m
   LauncherPreferencesViewController.m
   LauncherPrefContCfgViewController.m
