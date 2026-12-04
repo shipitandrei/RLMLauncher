@@ -84,6 +84,8 @@ extern void horizon_launch_game(void) __attribute__((weak_import));
 - (void)applyGameplayViewport;
 - (void)releaseAllControls;
 - (void)setControlsHidden:(BOOL)hidden;
+- (void)loadCustomControls;
+- (void)rlml_installControls;
 - (BOOL)isHideControlsButton:(UIView *)view;
 @end
 
@@ -117,23 +119,8 @@ static char RLMControlOriginalHiddenKey;
         _controlsView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.bounds)];
         _controlsView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _controlsView.multipleTouchEnabled = YES;
-        NSString *controlFile = [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"];
-        [_controlsView loadControlFile:controlFile];
         _swipeableButtons = [NSMutableArray array];
-        for (ControlButton *button in _controlsView.subviews) {
-            button.multipleTouchEnabled = YES;
-            button.canBeHidden = YES;
-            [button addTarget:self action:@selector(controlDown:) forControlEvents:UIControlEventTouchDown];
-            [button addTarget:self action:@selector(controlUpInside:) forControlEvents:UIControlEventTouchUpInside];
-            [button addTarget:self action:@selector(controlUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
-            [button addTarget:self action:@selector(controlCancelled:) forControlEvents:UIControlEventTouchCancel];
-            if ([button.properties[@"isSwipeable"] boolValue]) {
-                UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(controlSwipe:)];
-                pan.delegate = self;
-                [button addGestureRecognizer:pan];
-                [_swipeableButtons addObject:button];
-            }
-        }
+        [self rlml_installControls];
         [_rootView addSubview:_controlsView];
         _logOutputView = [[PLLogOutputView alloc] initWithFrame:self.view.bounds];
         _logOutputView.navController.additionalSafeAreaInsets = self.view.safeAreaInsets;
@@ -169,6 +156,39 @@ static char RLMControlOriginalHiddenKey;
         [self refreshPreferences];
     }
     return self;
+}
+
+// Loads the selected control layout into the controls view and wires its buttons to this host.
+- (void)rlml_installControls {
+    NSString *controlFile = [PLProfiles resolveKeyForCurrentProfile:@"defaultTouchCtrl"];
+    [self.controlsView loadControlFile:controlFile];
+    for (ControlButton *button in self.controlsView.subviews) {
+        button.multipleTouchEnabled = YES;
+        button.canBeHidden = YES;
+        [button addTarget:self action:@selector(controlDown:) forControlEvents:UIControlEventTouchDown];
+        [button addTarget:self action:@selector(controlUpInside:) forControlEvents:UIControlEventTouchUpInside];
+        [button addTarget:self action:@selector(controlUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
+        [button addTarget:self action:@selector(controlCancelled:) forControlEvents:UIControlEventTouchCancel];
+        if ([button.properties[@"isSwipeable"] boolValue]) {
+            UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(controlSwipe:)];
+            pan.delegate = self;
+            [button addGestureRecognizer:pan];
+            [self.swipeableButtons addObject:button];
+        }
+    }
+}
+
+// The control editor (CustomControlsViewController) calls this on the view controller it was
+// opened from when it closes. The menu emptied the controls view to open the editor, so without
+// this the player came back to a game with no controls at all.
+- (void)loadCustomControls {
+    [self.controlsView removeAllButtons];
+    [self.swipeableButtons removeAllObjects];
+    self.swipingButton = nil;
+    _controlsHidden = NO;
+    [self rlml_installControls];
+    [self refreshPreferences];
+    [self.rootView bringSubviewToFront:self.controlsView];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
@@ -247,8 +267,10 @@ static char RLMControlOriginalHiddenKey;
 }
 
 - (void)setControlsHidden:(BOOL)hidden {
-    if (self.controlsHidden == hidden) return;
-    self.controlsHidden = hidden;
+    if (_controlsHidden == hidden) return;
+    // The ivar, not `self.controlsHidden = `: this method is the property's setter, so that
+    // would call itself forever and overflow the stack.
+    _controlsHidden = hidden;
     for (UIView *view in self.controlsView.subviews) {
         if (hidden) {
             objc_setAssociatedObject(view, &RLMControlOriginalHiddenKey, @(view.hidden),
@@ -661,6 +683,16 @@ void RLMLauncher_returnToLauncher(void) {
 
 
 
+// Who to tell when the import ends. Amethyst's own setup (LauncherNavigationController) passes one
+// and carries on with the download; with none, the engine's own request is answered by starting it.
+static void (^RLMAssetImportCompletion)(BOOL imported);
+static void RLMFinishAssetImport(BOOL imported) {
+    void (^completion)(BOOL) = RLMAssetImportCompletion;
+    RLMAssetImportCompletion = nil;
+    if (completion) completion(imported);
+    else if (imported && horizon_launch_game) horizon_launch_game();
+}
+
 // Import Horizon archives into its writable private directory. Each archive is staged and
 // signature-checked and staged before replacing an existing copy, so a failed copy cannot corrupt a prior one.
 @interface RLMLauncherAssetPicker : NSObject <UIDocumentPickerDelegate>
@@ -677,6 +709,7 @@ void RLMLauncher_returnToLauncher(void) {
     if (![[NSFileManager defaultManager] createDirectoryAtURL:destination
                             withIntermediateDirectories:YES attributes:nil error:&error]) {
         showDialog(@"Asset import failed", error.localizedDescription ?: @"Could not create Horizon's asset folder.");
+        RLMFinishAssetImport(NO);
         return;
     }
     NSMutableArray<NSString *> *copied = [NSMutableArray array];
@@ -724,28 +757,37 @@ void RLMLauncher_returnToLauncher(void) {
     }
     [missing sortUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
     if (missing.count || failed.count) {
-        NSString *message = [NSString stringWithFormat:@"Imported: %@\nMissing: %@\nFailed: %@\n\nSelect the remaining archives to continue.",
+        NSString *message = [NSString stringWithFormat:@"Imported: %@\nMissing: %@\nFailed: %@\n\nTap Play again to select the remaining archives.",
             copied.count ? [copied componentsJoinedByString:@", "] : @"none",
             missing.count ? [missing componentsJoinedByString:@", "] : @"none",
             failed.count ? [failed componentsJoinedByString:@"\n"] : @"none"];
         showDialog(@"Asset import incomplete", message);
+        RLMFinishAssetImport(NO);
         return;
     }
-    // Don't leave a modal success alert in front of the engine as it begins creating its view.
-    if (horizon_launch_game) horizon_launch_game();
+    // Don't leave a modal success alert in front of what comes next.
+    RLMFinishAssetImport(YES);
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
     showDialog(@"Import cancelled", @"RLMLauncher needs its game data archives to continue. Tap Play again to import them.");
+    RLMFinishAssetImport(NO);
 }
 @end
 
 void RLMLauncher_requestAssetImport(void) {
+    RLMLauncher_requestAssetImportWithCompletion(nil);
+}
+
+void RLMLauncher_requestAssetImportWithCompletion(void (^completion)(BOOL imported)) {
+    void (^handler)(BOOL) = [completion copy];
     dispatch_async(dispatch_get_main_queue(), ^{
+        RLMAssetImportCompletion = handler;
         UIWindow *window = UIWindow.mainWindow;
         UIViewController *presenter = window.rootViewController;
         while (presenter.presentedViewController) presenter = presenter.presentedViewController;
         if (!window || !presenter) {
             showDialog(@"Asset import unavailable", @"RLMLauncher has no active window to present the file picker.");
+            RLMFinishAssetImport(NO);
             return;
         }
         UIAlertController *instructions = [UIAlertController alertControllerWithTitle:@"Select Minecraft game archives"
@@ -763,7 +805,8 @@ void RLMLauncher_requestAssetImport(void) {
                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [presenter presentViewController:picker animated:YES completion:nil];
             }]];
-        [instructions addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        [instructions addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel
+            handler:^(UIAlertAction *action) { RLMFinishAssetImport(NO); }]];
         [presenter presentViewController:instructions animated:YES completion:nil];
     });
 }

@@ -12,6 +12,9 @@ void RLMLauncher_returnToLauncher(void);
 void RLMLauncher_showRestartNotice(void);
 void RLMLauncher_showHorizonLaunchError(const char *message);
 void RLMLauncher_requestAssetImport(void);
+// Same picker, but `completion(YES)` runs once every archive is in place and `completion(NO)` if the
+// player cancels or the import is incomplete. With no completion the engine is started on success.
+void RLMLauncher_requestAssetImportWithCompletion(void (^completion)(BOOL imported));
 // Feed Horizon game-download progress into Amethyst native NSProgress.
 void RLMLauncher_updateAmethystDownloadProgress(uint64_t done, uint64_t total);
 void RLMLauncher_finishAmethystDownloadProgress(void);
@@ -40,3 +43,11 @@ bool horizon_account_import_offline_profiles(const char *names_json);
 bool horizon_account_remove(const char *key);
 char *horizon_account_state_json(void);
 void horizon_account_string_free(char *value);
+
+// Horizon's game download and preparation, run before the engine starts so Amethyst's own UI can
+// show them. Each call advances the setup one step and returns its state as JSON (free it with
+// horizon_account_string_free): {state, title, detail, progress (-1 when unknown), downloaded,
+// total, missing}, where state is checking, downloading, preparing, account, needs_assets, ready
+// or failed. horizon_setup_retry restarts what failed.
+char *horizon_setup_state_json(void);
+bool horizon_setup_retry(void);

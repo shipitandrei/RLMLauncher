@@ -2,6 +2,8 @@
 #import "AFNetworking.h"
 #import "authenticator/BaseAuthenticator.h"
 #import "CustomControlsViewController.h"
+#import "DownloadProgressViewController.h"
+#import "MinecraftResourceDownloadTask.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -31,6 +33,14 @@
 @property(nonatomic) NSInteger horizonLaunchPollAttempts;
 @property(nonatomic, copy) NSDictionary *horizonLaunchExpectedAccount;
 @property(nonatomic) BOOL horizonLaunchExpectedEly;
+// Horizon's download and preparation, shown by the toolbar's progress pill before the engine starts.
+@property(nonatomic, strong) NSTimer *horizonSetupTimer;
+@property(nonatomic) BOOL horizonSetupActive;
+@property(nonatomic) NSInteger horizonSetupAccountWaits;
+@property(nonatomic, copy) NSString *horizonSetupStage;
+@property(nonatomic, strong) MinecraftResourceDownloadTask *horizonSetupTask;
+@property(nonatomic, strong) DownloadProgressViewController *horizonSetupDetails;
+@property(nonatomic, strong) UINavigationController *horizonSetupDetailsNavigation;
 
 @end
 
@@ -191,6 +201,7 @@
 
 - (void)launchMinecraft:(UIButton *)sender {
     (void)sender;
+    if (self.horizonSetupActive) return;
     BaseAuthenticator *auth = BaseAuthenticator.current;
     if (auth == nil) {
         showDialog(localize(@"Account", nil), @"Choose an offline or Ely.by account in RLMLauncher first.");
@@ -255,11 +266,9 @@
         [self.horizonLaunchPollTimer invalidate];
         self.horizonLaunchPollTimer = nil;
         self.horizonLaunchExpectedAccount = nil;
-        UIKit_launchMinecraftSurfaceVC(self.view.window, @{
-            @"engine": @"horizon",
-            @"version": @"26.3",
-            @"versionId": @"horizon-26.3"
-        });
+        // Amethyst downloads and prepares the game behind its own progress pill; the engine only
+        // starts once everything is in place (finishHorizonSetupAndLaunch).
+        [self beginHorizonSetup];
         return;
     }
     if ([snapshot[@"state"] isEqualToString:@"failed"] || self.horizonLaunchPollAttempts >= 80) {
@@ -275,7 +284,184 @@
 
 - (void)performInstallOrShowDetails:(id)sender {
     (void)sender;
+    if (self.horizonSetupActive) {
+        [self showHorizonSetupDetails];
+        return;
+    }
     [self launchMinecraft:nil];
+}
+
+#pragma mark - Horizon setup (download and preparation)
+
+// Horizon's game files are fetched and prepared here, behind Amethyst's progress pill, before the
+// engine is started: the engine then finds its resources in place and draws no setup of its own.
+- (void)beginHorizonSetup {
+    [self.horizonSetupTimer invalidate];
+    self.horizonSetupTask = nil;
+    self.horizonSetupStage = nil;
+    self.horizonSetupAccountWaits = 0;
+    self.horizonSetupActive = YES;
+    [self setHorizonSetupUIActive:YES];
+    self.horizonSetupTimer = [NSTimer scheduledTimerWithTimeInterval:0.2
+        target:self selector:@selector(pollHorizonSetup) userInfo:nil repeats:YES];
+    [self pollHorizonSetup];
+}
+
+- (NSDictionary *)horizonSetupSnapshot {
+    char *raw = horizon_setup_state_json();
+    if (raw == NULL) return @{};
+    NSData *data = [NSData dataWithBytes:raw length:strlen(raw)];
+    horizon_account_string_free(raw);
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:kNilOptions error:nil];
+    return [parsed isKindOfClass:NSDictionary.class] ? parsed : @{};
+}
+
+- (void)pollHorizonSetup {
+    if (!self.horizonSetupActive) return;
+    NSDictionary *snapshot = [self horizonSetupSnapshot];
+    NSString *state = snapshot[@"state"];
+    if ([state isEqualToString:@"ready"]) {
+        [self finishHorizonSetupAndLaunch];
+        return;
+    }
+    if ([state isEqualToString:@"needs_assets"]) {
+        [self stopHorizonSetup];
+        __weak typeof(self) weakSelf = self;
+        RLMLauncher_requestAssetImportWithCompletion(^(BOOL imported) {
+            if (imported) [weakSelf beginHorizonSetup];
+        });
+        return;
+    }
+    if (state == nil || [state isEqualToString:@"failed"]) {
+        [self failHorizonSetup:snapshot[@"detail"]];
+        return;
+    }
+    // The account was activated before Play got here; if it never shows, do not wait forever.
+    if ([state isEqualToString:@"account"]) {
+        if (++self.horizonSetupAccountWaits > 100) {
+            [self failHorizonSetup:@"The selected account could not be activated. Select it again and press Play."];
+            return;
+        }
+    } else {
+        self.horizonSetupAccountWaits = 0;
+    }
+    [self updateHorizonSetupUI:snapshot];
+}
+
+- (void)finishHorizonSetupAndLaunch {
+    [self stopHorizonSetup];
+    UIKit_launchMinecraftSurfaceVC(self.view.window, @{
+        @"engine": @"horizon",
+        @"version": @"26.3",
+        @"versionId": @"horizon-26.3"
+    });
+}
+
+- (void)stopHorizonSetup {
+    [self.horizonSetupTimer invalidate];
+    self.horizonSetupTimer = nil;
+    self.horizonSetupActive = NO;
+    self.horizonSetupTask = nil;
+    self.horizonSetupStage = nil;
+    if (self.horizonSetupDetailsNavigation) {
+        [self.horizonSetupDetailsNavigation dismissViewControllerAnimated:NO completion:nil];
+    }
+    self.horizonSetupDetails = nil;
+    self.horizonSetupDetailsNavigation = nil;
+    [self setHorizonSetupUIActive:NO];
+}
+
+- (void)failHorizonSetup:(NSString *)reason {
+    [self stopHorizonSetup];
+    NSString *message = reason.length ? reason : @"Minecraft setup stopped unexpectedly.";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Minecraft setup failed"
+            message:message preferredStyle:UIAlertControllerStyleAlert];
+        __weak typeof(self) weakSelf = self;
+        [alert addAction:[UIAlertAction actionWithTitle:@"Try again" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) {
+                horizon_setup_retry();
+                [weakSelf beginHorizonSetup];
+            }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        UIViewController *presenter = self;
+        while (presenter.presentedViewController) presenter = presenter.presentedViewController;
+        [presenter presentViewController:alert animated:YES completion:nil];
+    });
+}
+
+// The pill: the toolbar's progress bar and label take the version field's place, and Play becomes
+// Details (the per-step list), as Amethyst's own downloads do.
+- (void)setHorizonSetupUIActive:(BOOL)active {
+    self.versionTextField.enabled = !active;
+    self.versionTextField.alpha = active ? 0.2 : 1.0;
+    self.progressViewMain.hidden = !active;
+    self.progressText.hidden = !active;
+    if (!active) {
+        self.progressViewMain.progress = 0;
+        self.progressText.text = nil;
+    }
+    NSString *title = localize(active ? @"Details" : @"Play", nil);
+    [self.buttonInstall setTitle:title forState:UIControlStateNormal];
+    self.buttonInstallItem.title = title;
+    self.buttonInstall.enabled = YES;
+    self.buttonInstallItem.enabled = YES;
+}
+
+- (void)ensureHorizonSetupTask {
+    if (self.horizonSetupTask) return;
+    MinecraftResourceDownloadTask *task = [MinecraftResourceDownloadTask new];
+    task.textProgress = [NSProgress progressWithTotalUnitCount:1000];
+    task.textProgress.kind = NSProgressKindFile;
+    task.textProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
+    task.progress = [NSProgress progressWithTotalUnitCount:1000];
+    NSProgress *row = [NSProgress progressWithTotalUnitCount:1000];
+    row.kind = NSProgressKindFile;
+    row.fileOperationKind = NSProgressFileOperationKindDownloading;
+    [task.textProgress addChild:row withPendingUnitCount:1000];
+    task.fileList = [NSMutableArray arrayWithObject:@"Minecraft game files"];
+    task.progressList = [NSMutableArray arrayWithObject:row];
+    self.horizonSetupTask = task;
+}
+
+- (void)updateHorizonSetupUI:(NSDictionary *)snapshot {
+    NSString *state = snapshot[@"state"] ?: @"";
+    NSString *title = snapshot[@"title"] ?: @"Minecraft setup";
+    NSString *detail = snapshot[@"detail"] ?: @"";
+    double progress = [snapshot[@"progress"] doubleValue];
+    BOOL determinate = progress >= 0.0;
+    double fraction = determinate ? MIN(1.0, MAX(0.0, progress)) : 0.0;
+
+    [self.progressViewMain setProgress:(float)fraction animated:determinate];
+    self.progressText.text = determinate
+        ? [NSString stringWithFormat:@"%@ %.0f%%", title, fraction * 100.0]
+        : [title stringByAppendingString:@"…"];
+
+    // The same numbers for the Details list.
+    [self ensureHorizonSetupTask];
+    MinecraftResourceDownloadTask *task = self.horizonSetupTask;
+    NSProgress *row = task.progressList.firstObject;
+    if (![self.horizonSetupStage isEqualToString:state]) {
+        BOOL preparing = [state isEqualToString:@"preparing"];
+        self.horizonSetupStage = state;
+        task.fileList[0] = preparing ? @"Preparing game resources" : @"Minecraft game files";
+        row.fileOperationKind = preparing ? NSProgressFileOperationKindCopying : NSProgressFileOperationKindDownloading;
+        [self.horizonSetupDetails.tableView reloadData];
+    }
+    row.completedUnitCount = (int64_t)llround(fraction * 1000.0);
+    [task.textProgress setUserInfoObject:title forKey:@"NSProgressLocalizedDescriptionKey"];
+    [task.textProgress setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+    [row setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+}
+
+- (void)showHorizonSetupDetails {
+    if (self.presentedViewController) return;
+    [self ensureHorizonSetupTask];
+    DownloadProgressViewController *details = [[DownloadProgressViewController alloc] initWithTask:self.horizonSetupTask];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:details];
+    self.horizonSetupDetails = details;
+    self.horizonSetupDetailsNavigation = navigation;
+    [self presentViewController:navigation animated:YES completion:nil];
 }
 
 #pragma mark - UIPopoverPresentationControllerDelegate
