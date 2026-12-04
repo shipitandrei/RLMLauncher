@@ -125,12 +125,7 @@
 "preference.title.reset_settings" = "Redefinir todas as configurações";
 "preference.title.done.reset_settings" = "Todas as configurações padrão foram restauradas.";
 
-"preference.title.renderer" = "Renderizador";
 
-"preference.title.renderer.debug.auto" = "Auto: gl4es ou ANGLE";
-"preference.title.renderer.debug.gl4es" = "gl4es 1.1.4 - exports OpenGL 2.1";
-"preference.title.renderer.debug.angle" = "ANGLE (1.17+) - exporta OpenGL 3.2 (Perfil de navegação, limitado)";
-"preference.title.renderer.debug.zink" = "Zink (Mesa 21.0) - exports OpenGL 4.1";
 
 "preference.detail.renderer" = "Alterar o mecanismo de renderização OpenGL para usar";
 

@@ -22,7 +22,3 @@ BOOL getEntitlementValue(NSString *key);
 UIEdgeInsets getDefaultSafeArea();
 CGRect getSafeArea(CGRect screenBounds);
 void setSafeArea(CGSize screenSize, CGRect safeArea);
-
-
-NSArray* getRendererKeys(BOOL containsDefault);
-NSArray* getRendererNames(BOOL containsDefault);

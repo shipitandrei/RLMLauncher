@@ -135,11 +135,7 @@
 "preference.title.confirm.reset_settings" = "これにより、解像度、ボタンサイズ、Java 引数を含むすべてのカスタム設定が削除されます。";
 "preference.title.done.reset_settings" = "すべての既定の設定が復元されました。";
 
-"preference.title.renderer" = "レンダラー";
 
-"preference.title.renderer.debug.auto" = "自動: gl4es または angle";
-"preference.title.renderer.debug.angle" = "ANGLE (1.17+) - エクスポートOpenGL 3.2 (Core Profile, limited)";
-"preference.title.renderer.debug.zink" = "Zink (Mesa 21.0) - exports OpenGL 4.1";
 
 "preference.title.resolution" = "解像度 (%)";
 "preference.detail.resolution" = "ゲームの解像度を下げることができます。";

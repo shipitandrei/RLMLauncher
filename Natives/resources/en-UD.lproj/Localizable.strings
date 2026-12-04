@@ -156,11 +156,6 @@
 "preference.title.confirm.reset_settings" = "˙sʇuǝɯnƃɹɐ ɐʌɐſ puɐ 'ǝzᴉs uoʇʇnq 'uoᴉʇnlosǝɹ ƃuᴉpnlɔuᴉ 'sǝɔuǝɹǝɟǝɹd ɯoʇsnɔ ɹnoʎ ɟo llɐ ǝʌoɯǝɹ llᴉʍ sᴉɥ┴";
 "preference.title.done.reset_settings" = "˙pǝɹoʇsǝɹ uǝǝq ǝʌɐɥ sƃuᴉʇʇǝs ʇlnɐɟǝp ǝɥʇ ɟo ll∀";
 
-"preference.title.renderer" = "ɹǝɹǝpuǝᴚ";
-"preference.title.renderer.auto" = "Ǝ˥פN∀ ɹo sǝㄣlƃ :oʇn∀";
-"preference.title.renderer.gl4es" = "Ɩ˙ᄅ ˥פuǝdO sʇɹodxǝ - ㄣ˙Ɩ˙Ɩ sǝㄣlƃ";
-"preference.title.renderer.angle" = "(pǝʇᴉɯᴉl 'ǝlᴉɟoɹԀ ǝɹoƆ) ᄅ˙Ɛ ˥פuǝdO sʇɹodxǝ - (+ㄥƖ˙Ɩ) Ǝ˥פN∀";
-"preference.title.renderer.zink" = "Ɩ˙ㄣ ˥פuǝdO sʇɹodxǝ - (0˙Ɩᄅ ɐsǝW) ʞuᴉZ";
 "preference.detail.renderer" = "ǝsn oʇ ǝuᴉƃuǝ ɹǝpuǝɹ ˥פuǝdO ǝɥʇ ǝƃuɐɥƆ";
 
 "preference.title.resolution" = "(%) uoᴉʇnlosǝɹ";

@@ -160,17 +160,8 @@
 "preference.title.confirm.erase_demo_data" = "سيؤدي هذا إلى محو جميع إصدارات اللعبة التجريبية والبيانات المستخدمة في الحسابات التجريبية.";
 "preference.title.done.erase_demo_data" = "تم مسح جميع بيانات اللعبة التجريبية.";
 
-"preference.title.renderer" = "العارض";
 
-"preference.title.renderer.release.auto" = "تلقائي";
-"preference.title.renderer.release.gl4es" = "holy gl4es";
-"preference.title.renderer.release.angle" = "ANGLE";
-"preference.title.renderer.release.zink" = "Zink";
 
-"preference.title.renderer.debug.auto" = "تلقائياً: gl4es أو ANGLE";
-"preference.title.renderer.debug.gl4es" = "holy gl4es - exports OpenGL 2.1";
-"preference.title.renderer.debug.angle" = "ANGLE (1.17+) - الصادرات OpenGL 3.2 (موجز أساسي محدود)";
-"preference.title.renderer.debug.zink" = "Zink (Mesa 21.0) - exports OpenGL 4.1";
 
 "preference.detail.renderer" = "تغيير محرك عرض OpenGL للاستخدام. يتم تعطيل الزنك مؤقتاً على iOS 16 وفيما بعد لتشخيص المشكلات.";
 

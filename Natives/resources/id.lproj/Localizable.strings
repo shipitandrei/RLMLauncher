@@ -149,12 +149,7 @@
 "preference.title.confirm.reset_settings" = "Ini akan menghapus semua peraturan yang telah kamu ubah, termasuk resolusi, besar tombol, dan argument Java.";
 "preference.title.done.reset_settings" = "Semua peraturan bawaan telah dipulihkan.";
 
-"preference.title.renderer" = "Renderer";
 
-"preference.title.renderer.debug.auto" = "Otomatis: gl4es atau ANGLE";
-"preference.title.renderer.debug.gl4es" = "gl4es 1.1.4 - mengekspor OpenGL 2.1";
-"preference.title.renderer.debug.angle" = "ANGLE (1.17+) - mengekspor OpenGL 3.2 (Profil Core, terbatas)";
-"preference.title.renderer.debug.zink" = "Zink (Mesa 21.0) - mengekspor OpenGL 4.1";
 
 "preference.detail.renderer" = "Ganti mesin render OpenGL yang dipake";
 

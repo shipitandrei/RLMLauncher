@@ -130,9 +130,6 @@
 "preference.title.confirm.reset_settings" = "Spowoduje to usunięcie wszystkich własnych ustawień, w tym rozdzielczości, rozmiar przycisków oraz argumenty Java.";
 "preference.title.done.reset_settings" = "Wszystkie ustawienia zostały wyzerowane.";
 
-"preference.title.renderer" = "Silnik renderujący";
-"preference.title.renderer.debug.gl4es" = "gl4es 1.1.4 - eksportuje OpenGL 2.1";
-"preference.title.renderer.debug.zink" = "Zink (Mesa 21.0) - eksportuje OpenGL 4.1";
 
 "preference.detail.renderer" = "Zmień używany silnik renderujący OpenGL";
 

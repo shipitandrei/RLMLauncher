@@ -137,12 +137,7 @@
 "preference.title.confirm.reset_settings" = "Ceci supprimera toutes vos préférences personnalisées, y compris la résolution, la taille des boutons et les arguments Java.";
 "preference.title.done.reset_settings" = "Tous les paramètres par défaut ont été restaurés.";
 
-"preference.title.renderer" = "Moteur de rendu";
 
-"preference.title.renderer.debug.auto" = "Auto: gl4es ou ANGLE";
-"preference.title.renderer.debug.gl4es" = "gl4es 1.1.4 - exporte OpenGL 2.1";
-"preference.title.renderer.debug.angle" = "ANGLE (1.17+) - exporte OpenGL 3.2 (Profil de base, Limité)";
-"preference.title.renderer.debug.zink" = "Zink (Mesa 21.0) - exporte OpenGL 4.1";
 
 "preference.detail.renderer" = "Changer le moteur de rendu OpenGL à utiliser";
 

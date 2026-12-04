@@ -159,17 +159,8 @@
 "preference.title.confirm.erase_demo_data" = "Это уничтожит все версии и данные, используемые для игры в демо-режиме!";
 "preference.title.done.erase_demo_data" = "Данные демонстрационной игры были очищены.";
 
-"preference.title.renderer" = "Визуализатор";
 
-"preference.title.renderer.release.auto" = "Авто";
-"preference.title.renderer.release.gl4es" = "holy gl4es";
-"preference.title.renderer.release.angle" = "ANGLE";
-"preference.title.renderer.release.zink" = "Zink";
 
-"preference.title.renderer.debug.auto" = "Авто: gl4es или ANGLE";
-"preference.title.renderer.debug.gl4es" = "gl4es 1.1.4 — обеспечивает OpenGL 2.1";
-"preference.title.renderer.debug.angle" = "ANGLE (1.17+) — обеспечивает OpenGL 3.2 (ограниченно, Core Profile)";
-"preference.title.renderer.debug.zink" = "Zink (Mesa 21.0) — обеспечивает OpenGL 4.1";
 
 "preference.detail.renderer" = "Выберите используемую графическую реализацию OpenGL. Zink временно отключён для диагностики ошибок для iOS 16 и новее.";
 

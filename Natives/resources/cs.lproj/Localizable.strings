@@ -160,17 +160,8 @@
 "preference.title.confirm.erase_demo_data" = "Toto smaže všechny verze Demo her a všechna data Demo účtů.";
 "preference.title.done.erase_demo_data" = "Byla smazána všechna data Demo her.";
 
-"preference.title.renderer" = "Vykreslovač";
 
-"preference.title.renderer.release.auto" = "Automaticky";
-"preference.title.renderer.release.gl4es" = "svatý gl4es";
-"preference.title.renderer.release.angle" = "ANGLE";
-"preference.title.renderer.release.zink" = "Zink";
 
-"preference.title.renderer.debug.auto" = "Automaticky: gl4es či ANGLE";
-"preference.title.renderer.debug.gl4es" = "gl4es 1.1.4 - exportuje OpenGL 2.1";
-"preference.title.renderer.debug.angle" = "ANGLE (1.17+) - exportuje OpenGL 3.2 (Jádrový Profil, omezen)";
-"preference.title.renderer.debug.zink" = "Zink (Mesa 21.0) - exportuje OpenGL 4.1";
 
 "preference.detail.renderer" = "Změnit OpenGL vykreslovací systém k užívání";
 

@@ -135,11 +135,7 @@
 "preference.title.confirm.reset_settings" = "با این کار همه تنظیمات برگزیده سفارشی شما از جمله وضوح، اندازه دکمه و آرگومان های جاوا حذف می شود.";
 "preference.title.done.reset_settings" = "تمام تنظیمات پیش فرض بازیابی شده است.";
 
-"preference.title.renderer" = "رندر کننده";
 
-"preference.title.renderer.debug.auto" = "خودکار: gl4es یا ANGLE";
-"preference.title.renderer.debug.angle" = "ANGLE (1.17+) - OpenGL 3.2 را صادر می کند (نمایه هسته، محدود)";
-"preference.title.renderer.debug.zink" = "Zink (Mesa 21.0) - OpenGL 4.1 را صادر می کند";
 
 "preference.title.resolution" = "وضوح (%)";
 "preference.detail.resolution" = "به شما امکان می دهد وضوح بازی را کاهش دهید.";
