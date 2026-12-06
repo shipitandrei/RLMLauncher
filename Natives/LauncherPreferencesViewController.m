@@ -383,26 +383,21 @@
     if (!footer || !label) return;
 
     CGFloat width = CGRectGetWidth(self.tableView.bounds);
+    if (width <= 0.0) return;
     UIEdgeInsets insets = self.tableView.safeAreaInsets;
     CGFloat contentWidth = MAX(0.0, width - insets.left - insets.right - 32.0);
     CGSize textSize = [label sizeThatFits:CGSizeMake(contentWidth, CGFLOAT_MAX)];
 
-    // UITableView's tableFooterView normally sits immediately after the last row.
-    // When the settings list is shorter than the screen, expand the footer to fill
-    // the remaining viewport so the closing line stays at the bottom of the page.
-    CGFloat oldFooterHeight = CGRectGetHeight(footer.frame);
-    CGFloat rowsContentHeight = MAX(0.0, self.tableView.contentSize.height - oldFooterHeight);
-    UIEdgeInsets contentInsets = self.tableView.adjustedContentInset;
-    CGFloat visibleHeight = MAX(0.0, CGRectGetHeight(self.tableView.bounds)
-        - contentInsets.top - contentInsets.bottom);
-    CGFloat minimumHeight = MAX(52.0, textSize.height + 28.0);
-    CGFloat height = MAX(minimumHeight, visibleHeight - rowsContentHeight);
-
-    CGSize oldSize = footer.frame.size;
-    footer.frame = CGRectMake(0, 0, width, height);
-    label.frame = CGRectMake(insets.left + 16.0,
-        MAX(14.0, height - textSize.height - 14.0), contentWidth, textSize.height);
-    if (!CGSizeEqualToSize(oldSize, footer.frame.size)) {
+    // A fixed-height footer, which UITableView keeps right after the last row. It used to be
+    // stretched to fill the screen below short lists, which meant measuring the rows on every
+    // layout pass; while a setting expands that runs on every animation frame, so the footer
+    // (and its label) jumped up and down.
+    CGFloat height = MAX(52.0, ceil(textSize.height) + 28.0);
+    label.frame = CGRectMake(insets.left + 16.0, 14.0, contentWidth, ceil(textSize.height));
+    CGSize newSize = CGSizeMake(width, height);
+    if (!CGSizeEqualToSize(footer.frame.size, newSize)) {
+        footer.frame = CGRectMake(0, 0, width, height);
+        // Reassigned only when the size really changed (rotation, resizing), never per frame.
         self.tableView.tableFooterView = footer;
     }
 }

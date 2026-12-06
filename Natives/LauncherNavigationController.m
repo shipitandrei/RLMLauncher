@@ -431,12 +431,11 @@
     if (self.horizonSetupTask) return;
     MinecraftResourceDownloadTask *task = [MinecraftResourceDownloadTask new];
     task.textProgress = [NSProgress progressWithTotalUnitCount:1000];
-    task.textProgress.kind = NSProgressKindFile;
-    task.textProgress.fileOperationKind = NSProgressFileOperationKindDownloading;
     task.progress = [NSProgress progressWithTotalUnitCount:1000];
+    // Not a file-kind progress: NSProgress words its own units as bytes, and these 0 to 1000
+    // units are only a fraction, so it showed "bytes of KB". The counters are set as text instead
+    // (updateHorizonSetupUI).
     NSProgress *row = [NSProgress progressWithTotalUnitCount:1000];
-    row.kind = NSProgressKindFile;
-    row.fileOperationKind = NSProgressFileOperationKindDownloading;
     [task.textProgress addChild:row withPendingUnitCount:1000];
     task.fileList = [NSMutableArray arrayWithObject:@"Minecraft game files"];
     task.progressList = [NSMutableArray arrayWithObject:row];
@@ -464,13 +463,23 @@
         BOOL preparing = [state isEqualToString:@"preparing"];
         self.horizonSetupStage = state;
         task.fileList[0] = preparing ? @"Preparing game resources" : @"Minecraft game files";
-        row.fileOperationKind = preparing ? NSProgressFileOperationKindCopying : NSProgressFileOperationKindDownloading;
         [self.horizonSetupDetails.tableView reloadData];
     }
     row.completedUnitCount = (int64_t)llround(fraction * 1000.0);
-    [task.textProgress setUserInfoObject:title forKey:@"NSProgressLocalizedDescriptionKey"];
-    [task.textProgress setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
-    [row setUserInfoObject:detail forKey:@"NSProgressLocalizedAdditionalDescriptionKey"];
+    // Counters as the player reads them: "200 MB of 500 MB" while downloading, and Horizon's own
+    // count ("29383 of 69320", never bytes) while preparing.
+    NSString *counters = detail;
+    unsigned long long done = [snapshot[@"downloaded"] unsignedLongLongValue];
+    unsigned long long total = [snapshot[@"total"] unsignedLongLongValue];
+    if ([state isEqualToString:@"downloading"] && total > 0) {
+        counters = [NSString stringWithFormat:@"%@ of %@",
+            [NSByteCountFormatter stringFromByteCount:(long long)done countStyle:NSByteCountFormatterCountStyleFile],
+            [NSByteCountFormatter stringFromByteCount:(long long)total countStyle:NSByteCountFormatterCountStyleFile]];
+    }
+    task.textProgress.localizedDescription = title;
+    task.textProgress.localizedAdditionalDescription = counters;
+    row.localizedDescription = title;
+    row.localizedAdditionalDescription = counters;
 }
 
 - (void)showHorizonSetupDetails {
