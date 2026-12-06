@@ -41,6 +41,10 @@ jobs:
       # Minecraft data and resource archives are imported by the user at runtime.
 
       - name: Build for ${{ matrix.platform_name }}
+        env:
+          HORIZON_IOS_REPO: shipitandrei/Horizon-RLM
+          HORIZON_IOS_BRANCH: integration/amethyst-hosted-ios
+          HORIZON_MOD_BUILDS_URL: ${{ vars.HORIZON_MOD_BUILDS_URL }}
         run: |
           export PATH=/opt/homebrew/bin:$PATH
           export HORIZON_DIR="$GITHUB_WORKSPACE/HorizonPE-iOS"

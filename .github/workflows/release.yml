@@ -51,6 +51,9 @@ jobs:
       - name: Build for ${{ matrix.platform_name }}
         env:
           password: ${{ secrets.ELLIE_MINI_SECRET }}
+          HORIZON_IOS_REPO: shipitandrei/Horizon-RLM
+          HORIZON_IOS_BRANCH: integration/amethyst-hosted-ios
+          HORIZON_MOD_BUILDS_URL: ${{ vars.HORIZON_MOD_BUILDS_URL }}
         run: |
           export PATH=/opt/procursus/bin:/opt/homebrew/bin:$PATH
           export RUNNER=1
