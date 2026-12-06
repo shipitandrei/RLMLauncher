@@ -1,0 +1,321 @@
+name: RLMLauncher mod build
+run-name: mod-build ${{ inputs.key }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mods:
+        description: "Catalog mods as id@version, comma-separated"
+        type: string
+        required: true
+      key:
+        description: "24-character build key used by the mod-build service"
+        type: string
+        required: true
+      native_mods:
+        description: "Optional legacy native/mixin mod IDs, comma-separated"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rlmlauncher-mod-build-${{ inputs.key }}
+  cancel-in-progress: false
+
+jobs:
+  stage-native:
+    name: Stage legacy native mods
+    if: ${{ inputs.native_mods != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Horizon source
+        uses: actions/checkout@v4
+        with:
+          repository: shipitandrei/Horizon-RLM
+          ref: integration/amethyst-hosted-ios
+          token: ${{ secrets.HORIZON_REPO_TOKEN }}
+          path: HorizonPE-iOS
+          persist-credentials: false
+
+      - name: Fetch and validate native mods
+        env:
+          MODS: ${{ inputs.native_mods }}
+        run: |
+          set -euo pipefail
+          set -f
+          cd HorizonPE-iOS
+          curl -fsSL --retry 3 https://horizon-rust.github.io/horizon-mods/index.json -o "$RUNNER_TEMP/index.json" \
+            || cp packaging/ios/registry/index.json "$RUNNER_TEMP/index.json"
+          python3 tools/ios_native_mods.py fetch "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/native" ${MODS//,/ }
+          python3 tools/ios_native_mods.py info "$RUNNER_TEMP/native" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/native-mods.json"
+
+      - name: Install Rust
+        run: |
+          cd HorizonPE-iOS
+          bash tools/ci/rustup_install.sh --profile minimal
+
+      - name: Apply native mods to Horizon source
+        run: |
+          set -euo pipefail
+          cd HorizonPE-iOS
+          bash packaging/ios/native_stage.sh . "$RUNNER_TEMP/native/bundles" 2>&1 | tee "$RUNNER_TEMP/native-stage.log"
+          mkdir -p "$RUNNER_TEMP/staged"
+          cp "$RUNNER_TEMP/native-mods.json" "$RUNNER_TEMP/staged/native-mods.json"
+          cp "$RUNNER_TEMP/native-stage.log" "$RUNNER_TEMP/staged/native-stage.log"
+          python3 tools/ios_native_mods.py names "$RUNNER_TEMP/native" > "$RUNNER_TEMP/staged/names.txt"
+          tar --exclude=./.git --exclude=./target -czf "$RUNNER_TEMP/staged/staged-source.tar.gz" .
+          ls -lh "$RUNNER_TEMP/staged"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rlmlauncher-staged-native-source
+          path: ${{ runner.temp }}/staged/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Preserve native staging logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RLMLauncher-native-stage-logs-${{ inputs.key }}
+          path: |
+            ${{ runner.temp }}/native-stage.log
+            ${{ runner.temp }}/native-mods.json
+            ${{ runner.temp }}/index.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  build:
+    name: Build and package RLMLauncher
+    needs: stage-native
+    if: ${{ !cancelled() && (needs.stage-native.result == 'success' || needs.stage-native.result == 'skipped') }}
+    runs-on: macos-15
+    timeout-minutes: 240
+    env:
+      HORIZON_DIR: ${{ github.workspace }}/HorizonPE-iOS
+      IOS_TARGET: aarch64-apple-ios
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      HORIZON_TELEMETRY_URL: "off"
+      HORIZON_IOS_REPO: shipitandrei/Horizon-RLM
+      HORIZON_IOS_BRANCH: integration/amethyst-hosted-ios
+      HORIZON_MOD_BUILDS_URL: ${{ vars.HORIZON_MOD_BUILDS_URL }}
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Validate request key
+        env:
+          KEY: ${{ inputs.key }}
+          MOD_BUILDS_URL: ${{ vars.HORIZON_MOD_BUILDS_URL }}
+        run: |
+          set -euo pipefail
+          [[ "$KEY" =~ ^[a-f0-9]{24}$ ]] || { echo "::error::Invalid mod-build key"; exit 1; }
+          [[ "$MOD_BUILDS_URL" =~ ^https://[^[:space:]]+$ ]] || {
+            echo "::error::Set the RLMLauncher Actions variable HORIZON_MOD_BUILDS_URL to the HTTPS Cloudflare Worker URL"; exit 1;
+          }
+
+      - name: Checkout Amethyst / RLMLauncher
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout submodules
+        run: git submodule update --init --recursive
+
+      - name: Checkout Horizon engine source
+        uses: actions/checkout@v4
+        with:
+          repository: shipitandrei/Horizon-RLM
+          ref: integration/amethyst-hosted-ios
+          token: ${{ secrets.HORIZON_REPO_TOKEN }}
+          path: HorizonPE-iOS
+          persist-credentials: false
+
+      - name: Restore staged native source
+        if: ${{ inputs.native_mods != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: rlmlauncher-staged-native-source
+          path: ${{ runner.temp }}/staged
+
+      - name: Apply staged native source
+        if: ${{ inputs.native_mods != '' }}
+        run: |
+          set -euo pipefail
+          cd "$HORIZON_DIR"
+          git ls-files -z | xargs -0 rm -f
+          tar -xzf "$RUNNER_TEMP/staged/staged-source.tar.gz"
+          cp "$RUNNER_TEMP/staged/native-mods.json" "$RUNNER_TEMP/native-mods.json"
+          echo "::notice::Native mods: $(cat "$RUNNER_TEMP/staged/names.txt")"
+
+      - name: Install Apple build dependencies
+        run: brew install make cmake ldid
+
+      - name: Install Rust and the iOS target
+        run: |
+          cd "$HORIZON_DIR"
+          bash tools/ci/rustup_install.sh --profile minimal --target "$IOS_TARGET"
+          rustc --version
+          cargo --version
+
+      - name: Add and validate catalog mods
+        env:
+          MODS: ${{ inputs.mods }}
+        run: |
+          set -euo pipefail
+          set -f
+          cd "$HORIZON_DIR"
+          curl -fsSL --retry 3 https://horizon-rust.github.io/horizon-mods/index.json -o "$RUNNER_TEMP/catalog-index.json" \
+            || cp packaging/ios/registry/index.json "$RUNNER_TEMP/catalog-index.json"
+          python3 tools/ios_native_sdk.py add "$RUNNER_TEMP/catalog-index.json" "$RUNNER_TEMP/catalog" ${MODS//,/ } \
+            | tee "$RUNNER_TEMP/catalog-mods.json"
+          test -s "$RUNNER_TEMP/catalog-mods.json"
+          test -d "$RUNNER_TEMP/catalog/horizon-native-mods"
+
+      - name: Compile Horizon as the Amethyst-hosted static library
+        env:
+          HORIZON_IOS_PUBLIC: "1"
+          HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          cd "$HORIZON_DIR"
+          export HORIZON_IOS_BUILD_COMMIT="$(git rev-parse HEAD)"
+          cargo build --release --keep-going --target "$IOS_TARGET" \
+            -p horizon-ios-game --features amethyst-host --lib 2>&1 | tee "$RUNNER_TEMP/horizon-build.log"
+          test -s "target/$IOS_TARGET/release/libhorizon_ios_game.a"
+
+      - name: Build the RLMLauncher IPA
+        env:
+          HORIZON_IOS_PUBLIC: "1"
+          HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/bin:$PATH"
+          export HORIZON_IOS_BUILD_COMMIT="$(git -C "$HORIZON_DIR" rev-parse HEAD)"
+          gmake -j"$(sysctl -n hw.ncpu)" dsym package PLATFORM=2 HORIZON_DIR="$HORIZON_DIR" 2>&1 | tee "$RUNNER_TEMP/rlmlauncher-package.log"
+          ipa=$(find artifacts -maxdepth 1 -type f -name 'com.shipitandrei.rlmlauncher-*-ios.ipa' -print -quit)
+          test -n "$ipa" || { echo "::error::Amethyst did not produce the RLMLauncher IPA"; exit 1; }
+          echo "$ipa" > "$RUNNER_TEMP/ipa-path.txt"
+
+      - name: Embed mod runtime data and verify the IPA
+        env:
+          KEY: ${{ inputs.key }}
+          MODS: ${{ inputs.mods }}
+        run: |
+          set -euo pipefail
+          ipa=$(cat "$RUNNER_TEMP/ipa-path.txt")
+          work="$RUNNER_TEMP/ipa"
+          mkdir -p "$work"
+          ditto -x -k "$ipa" "$work"
+          app="$work/Payload/RLMLauncher.app"
+          test -d "$app" || { echo "::error::RLMLauncher.app is missing from the IPA"; exit 1; }
+          test -s "$app/RLMLauncher" || { echo "::error::RLMLauncher executable is missing"; exit 1; }
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          test "$bundle_id" = "com.shipitandrei.rlmlauncher" || { echo "::error::Unexpected bundle ID: $bundle_id"; exit 1; }
+          nm -gU "$app/RLMLauncher" | grep -q '_horizon_launch_game$' || {
+            echo "::error::The packaged RLMLauncher executable does not contain Horizon's host entry point"; exit 1;
+          }
+
+          export RLMLAUNCHER_COMMIT="$(git rev-parse HEAD)"
+          export HORIZON_COMMIT="$(git -C "$HORIZON_DIR" rev-parse HEAD)"
+          export BUILD_KEY="$KEY"
+          export CATALOG_MODS="$MODS"
+          export NATIVE_MODS="$(cat "$RUNNER_TEMP/staged/names.txt" 2>/dev/null || true)"
+          python3 - "$app/mod-build-manifest.json" "$bundle_id" <<'PY'
+          import datetime, json, os, pathlib, sys
+          manifest = {
+              "schema": 1,
+              "build_key": os.environ["BUILD_KEY"],
+              "bundle_id": sys.argv[2],
+              "rlmlauncher_repository": "shipitandrei/RLMLauncher",
+              "rlmlauncher_commit": os.environ["RLMLAUNCHER_COMMIT"],
+              "horizon_repository": "shipitandrei/Horizon-RLM",
+              "horizon_commit": os.environ["HORIZON_COMMIT"],
+              "horizon_branch": "integration/amethyst-hosted-ios",
+              "catalog_mods": sorted(filter(None, os.environ["CATALOG_MODS"].split(","))),
+              "native_mods": sorted(filter(None, os.environ["NATIVE_MODS"].split())),
+              "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          }
+          pathlib.Path(sys.argv[1]).write_text(json.dumps(manifest, indent=2) + "\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+          if [ -f "$RUNNER_TEMP/native-mods.json" ]; then
+            cp "$RUNNER_TEMP/native-mods.json" "$app/native-mods.json"
+          fi
+          cp -R "$RUNNER_TEMP/catalog/horizon-native-mods" "$app/horizon-native-mods"
+          cp "$RUNNER_TEMP/catalog-mods.json" "$app/catalog-mods.json"
+
+          test -s "$app/catalog-mods.json"
+          test -d "$app/horizon-native-mods"
+          if [ -n "${{ inputs.native_mods }}" ]; then test -s "$app/native-mods.json"; fi
+          python3 - "$app" "$RUNNER_TEMP/catalog-mods.json" <<'PY'
+          import json, pathlib, sys
+          app = pathlib.Path(sys.argv[1])
+          report = json.loads(pathlib.Path(sys.argv[2]).read_text())
+          mods = report.get("mods", report if isinstance(report, list) else [])
+          if not mods:
+              raise SystemExit("catalog build report contains no mods")
+          for mod in mods:
+              mod_id = mod.get("id")
+              if not mod_id or not (app / "horizon-native-mods" / mod_id).is_dir():
+                  raise SystemExit(f"runtime package missing for catalog mod {mod_id!r}")
+          print(f"Verified {len(mods)} catalog mod runtime package(s)")
+          PY
+
+          # Rebuild the IPA from the modified Payload; preserve its original artifact filename.
+          rebuilt="$RUNNER_TEMP/rlmlauncher-modified.ipa"
+          ( cd "$work" && zip -qry "$rebuilt" Payload )
+          mv "$rebuilt" "$ipa"
+          unzip -t "$ipa" >/dev/null
+          unzip -p "$ipa" Payload/RLMLauncher.app/mod-build-manifest.json | python3 -c 'import json,sys; m=json.load(sys.stdin); assert m["build_key"] == sys.argv[1] and m["bundle_id"] == "com.shipitandrei.rlmlauncher" and m["rlmlauncher_commit"] and m["horizon_commit"]' "$KEY"
+          shasum -a 256 "$ipa" > "$ipa.sha256"
+          echo "::notice::Verified RLMLauncher bundle $bundle_id with Horizon and catalog mod runtime data"
+          echo "### Verified RLMLauncher mod build" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Bundle: \`$bundle_id\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Build key: \`$KEY\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- IPA SHA-256: \`$(cut -d ' ' -f 1 "$ipa.sha256")\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload RLMLauncher IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: mod-build-${{ inputs.key }}
+          path: |
+            artifacts/com.shipitandrei.rlmlauncher-*-ios.ipa
+            artifacts/com.shipitandrei.rlmlauncher-*-ios.ipa.sha256
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload dSYM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RLMLauncher-mod-build-dSYM-${{ inputs.key }}
+          path: artifacts/RLMLauncher.dSYM
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Preserve build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RLMLauncher-mod-build-logs-${{ inputs.key }}
+          path: |
+            HorizonPE-iOS/target/**/build/*.log
+            HorizonPE-iOS/target/**/output
+            artifacts/
+            ${{ runner.temp }}/horizon-build.log
+            ${{ runner.temp }}/rlmlauncher-package.log
+            ${{ runner.temp }}/catalog-mods.json
+            ${{ runner.temp }}/native-mods.json
+            ${{ runner.temp }}/native-stage.log
+          retention-days: 7
+          if-no-files-found: ignore
