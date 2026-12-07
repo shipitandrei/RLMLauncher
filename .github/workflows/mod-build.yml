@@ -220,9 +220,14 @@ jobs:
           test -s "$app/RLMLauncher" || { echo "::error::RLMLauncher executable is missing"; exit 1; }
           bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
           test "$bundle_id" = "com.shipitandrei.rlmlauncher" || { echo "::error::Unexpected bundle ID: $bundle_id"; exit 1; }
-          nm -gU "$app/RLMLauncher" | grep -q '_horizon_launch_game$' || {
-            echo "::error::The packaged RLMLauncher executable does not contain Horizon's host entry point"; exit 1;
-          }
+          # Do not pipe nm directly into grep -q: grep may close the pipe early,
+          # causing LLVM nm to report SIGPIPE/Broken pipe under shell pipefail.
+          symbols="$RUNNER_TEMP/rlmlauncher-symbols.txt"
+          nm -gU "$app/RLMLauncher" > "$symbols"
+          if ! grep -Eq '_horizon_launch_game$' "$symbols"; then
+            echo "::error::The packaged RLMLauncher executable does not contain Horizon's host entry point"
+            exit 1
+          fi
 
           export RLMLAUNCHER_COMMIT="$(git rev-parse HEAD)"
           export HORIZON_COMMIT="$(git -C "$HORIZON_DIR" rev-parse HEAD)"
