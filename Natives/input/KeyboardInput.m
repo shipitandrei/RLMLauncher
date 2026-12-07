@@ -108,30 +108,20 @@ int keycodeTable[UIKeyboardHIDUsageKeyboardRightGUI+1];
 
     // send the keycode
     int keycode = keycodeTable[key.keyCode];
-    BOOL horizonInput = RLMLauncher_horizonControlsActive();
+    // RLMLauncher embeds Horizon as its only gameplay engine. The legacy Amethyst
+    // CallbackBridge_* keyboard symbols belong to the removed GLFW/JVM path and are
+    // not present in the Horizon static library. Route all hardware-key input through
+    // Horizon's native input queue, regardless of the hosted-controls preference flag.
     if (keycode != 0) {
-        if (horizonInput) {
-            horizon_control_key(keycode, isDown);
-        } else {
-            CallbackBridge_nativeSendKey(keycode, 0 /* scancode */, isDown, modifiers);
-        }
+        horizon_control_key(keycode, isDown);
     } else {
         NSLog(@"KeyboardInput: Unhandled key %lu", (unsigned long)key.keyCode);
     }
 
-    // key.characters.length < 11: skip sending characters if the string starts with UIKeyInput
-    if (isDown && key.characters.length < 11) {
-        if (horizonInput) {
-            if (key.characters.length > 0) {
-                horizon_control_text(key.characters.UTF8String);
-            }
-        } else {
-            for (int i = 0; i < key.characters.length; i++) {
-                int keychar = [key.characters characterAtIndex:i];
-                CallbackBridge_nativeSendCharMods(keychar, modifiers);
-                CallbackBridge_nativeSendChar(keychar);
-            }
-        }
+    // Send composed text separately so punctuation, shifted characters and IME output
+    // reach Horizon's text-input path without relying on the legacy GLFW callbacks.
+    if (isDown && key.characters.length > 0 && key.characters.length < 11) {
+        horizon_control_text(key.characters.UTF8String);
     }
 
     return keycode != 0 || isDown;
