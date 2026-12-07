@@ -37,7 +37,7 @@ jobs:
         with:
           repository: shipitandrei/Horizon-RLM
           ref: debug/force-build-user-mods-20261207
-          token: ${{ secrets.HORIZON_REPO_TOKEN }}
+          token: ${{ secrets.HORIZON_REPO_TOKEN || github.token }}
           path: HorizonPE-iOS
           persist-credentials: false
 
@@ -99,7 +99,7 @@ jobs:
         with:
           repository: shipitandrei/Horizon-RLM
           ref: debug/force-build-user-mods-20261207
-          token: ${{ secrets.HORIZON_REPO_TOKEN }}
+          token: ${{ secrets.HORIZON_REPO_TOKEN || github.token }}
           path: HorizonPE-iOS
           persist-credentials: false
       - name: Install Rust and the iOS target
@@ -157,7 +157,7 @@ jobs:
         with:
           repository: shipitandrei/Horizon-RLM
           ref: debug/force-build-user-mods-20261207
-          token: ${{ secrets.HORIZON_REPO_TOKEN }}
+          token: ${{ secrets.HORIZON_REPO_TOKEN || github.token }}
           path: HorizonPE-iOS
           persist-credentials: false
 
