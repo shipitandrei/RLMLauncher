@@ -225,7 +225,8 @@ jobs:
           set -euo pipefail
           export PATH="/opt/homebrew/bin:$PATH"
           export HORIZON_IOS_BUILD_COMMIT="$(git -C "$HORIZON_DIR" rev-parse HEAD)"
-          gmake -j"$(sysctl -n hw.ncpu)" dsym package PLATFORM=2 HORIZON_DIR="$HORIZON_DIR" 2>&1 | tee "$RUNNER_TEMP/rlmlauncher-package.log"
+          # dsym and package both mutate Payload; serialize Make targets to avoid shared-bundle races.
+          gmake -j1 dsym package PLATFORM=2 HORIZON_DIR="$HORIZON_DIR" 2>&1 | tee "$RUNNER_TEMP/rlmlauncher-package.log"
           ipa=$(find artifacts -maxdepth 1 -type f -name 'com.shipitandrei.rlmlauncher-*-ios.ipa' -print -quit)
           test -n "$ipa" || { echo "::error::Amethyst did not produce the RLMLauncher IPA"; exit 1; }
           echo "$ipa" > "$RUNNER_TEMP/ipa-path.txt"
