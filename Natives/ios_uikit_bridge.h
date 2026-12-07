@@ -9,6 +9,7 @@ void UIKit_returnToSplitView(void);
 void launchInitialViewController(UIWindow *window);
 
 void RLMLauncher_returnToLauncher(void);
+void RLMLauncher_setKeyboardVisible(bool visible);
 void RLMLauncher_showRestartNotice(void);
 void RLMLauncher_showHorizonLaunchError(const char *message);
 void RLMLauncher_requestAssetImport(void);

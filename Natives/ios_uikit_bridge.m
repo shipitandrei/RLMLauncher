@@ -686,6 +686,23 @@ void RLMLauncher_embedWinitController(void *rawController) {
     else dispatch_sync(dispatch_get_main_queue(), embed);
 }
 
+// Horizon requests the shared Amethyst/UIKit keyboard when an in-game text field
+// is actually focused. This keeps chat screen navigation from opening the keyboard
+// automatically while still supporting the catalog and other Horizon text fields.
+void RLMLauncher_setKeyboardVisible(bool visible) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        RLMSurfaceHostViewController *host = RLMActiveSurfaceHost;
+        if (!host || !host.inputTextField) return;
+        if (visible) {
+            if (!host.inputTextField.isFirstResponder) {
+                [host.inputTextField becomeFirstResponder];
+            }
+        } else if (host.inputTextField.isFirstResponder) {
+            [host.inputTextField resignFirstResponder];
+        }
+    });
+}
+
 // Called by the embedded Horizon engine after its game window is torn down.
 // RLMLauncher's launcher window remains alive underneath it.
 void RLMLauncher_returnToLauncher(void) {
