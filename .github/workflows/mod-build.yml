@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: shipitandrei/Horizon-RLM
-          ref: integration/amethyst-hosted-ios
+          ref: debug/force-build-user-mods-20261207
           token: ${{ secrets.HORIZON_REPO_TOKEN }}
           path: HorizonPE-iOS
           persist-credentials: false
@@ -89,6 +89,28 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  voicechat-engine-check:
+    name: Compile uploaded Voice Chat 1.0.1 engine
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Horizon engine source
+        uses: actions/checkout@v4
+        with:
+          repository: shipitandrei/Horizon-RLM
+          ref: debug/force-build-user-mods-20261207
+          token: ${{ secrets.HORIZON_REPO_TOKEN }}
+          path: HorizonPE-iOS
+          persist-credentials: false
+      - name: Install Rust and the iOS target
+        run: |
+          cd HorizonPE-iOS
+          bash tools/ci/rustup_install.sh --profile minimal --target aarch64-apple-ios
+      - name: Compile the uploaded Voice Chat engine for iOS
+        run: |
+          cd HorizonPE-iOS
+          cargo check --manifest-path native-mods/voicechat/mixins/voicechat/engine/Cargo.toml --target aarch64-apple-ios
+
   build:
     name: Build and package RLMLauncher
     needs: stage-native
@@ -104,7 +126,7 @@ jobs:
       CARGO_TERM_COLOR: never
       HORIZON_TELEMETRY_URL: "off"
       HORIZON_IOS_REPO: shipitandrei/Horizon-RLM
-      HORIZON_IOS_BRANCH: integration/amethyst-hosted-ios
+      HORIZON_IOS_BRANCH: debug/force-build-user-mods-20261207
       HORIZON_MOD_BUILDS_URL: ${{ vars.HORIZON_MOD_BUILDS_URL }}
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     defaults:
@@ -134,7 +156,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: shipitandrei/Horizon-RLM
-          ref: integration/amethyst-hosted-ios
+          ref: debug/force-build-user-mods-20261207
           token: ${{ secrets.HORIZON_REPO_TOKEN }}
           path: HorizonPE-iOS
           persist-credentials: false
@@ -175,7 +197,10 @@ jobs:
           cd "$HORIZON_DIR"
           curl -fsSL --retry 3 https://horizon-rust.github.io/horizon-mods/index.json -o "$RUNNER_TEMP/catalog-index.json" \
             || cp packaging/ios/registry/index.json "$RUNNER_TEMP/catalog-index.json"
-          python3 tools/ios_native_sdk.py add "$RUNNER_TEMP/catalog-index.json" "$RUNNER_TEMP/catalog" ${MODS//,/ } \
+          # Diagnostic force mode bypasses only the native source-injection manifest filter;
+          # every package is still compiled against this exact Horizon checkout. Declared mixins
+          # and engine modules are NOT applied by this catalog path.
+          python3 tools/ios_native_sdk.py add --force "$RUNNER_TEMP/catalog-index.json" "$RUNNER_TEMP/catalog" ${MODS//,/ } \
             | tee "$RUNNER_TEMP/catalog-mods.json"
           test -s "$RUNNER_TEMP/catalog-mods.json"
           test -d "$RUNNER_TEMP/catalog/horizon-native-mods"
