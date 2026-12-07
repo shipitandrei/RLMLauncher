@@ -10,6 +10,7 @@
 #import "MinecraftResourceDownloadTask.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
+#import "input/KeyboardInput.h"
 #import "utils.h"
 #import "PLProfiles.h"
 #import "customcontrols/ControlLayout.h"
@@ -132,6 +133,7 @@ static char RLMControlOriginalHiddenKey;
         [_navigationMenu setup];
         _edgeGesture = _navigationMenu.edgeGesture;
         RLMActiveSurfaceHost = self;
+        [KeyboardInput initKeycodeTable];
 
         // Keep Amethyst's legacy keyboard control working in the hosted view. The field stays
         // outside the visible game area; UIKit owns the keyboard and Horizon receives committed
@@ -400,6 +402,26 @@ static char RLMControlOriginalHiddenKey;
     [self applyGameplayViewport];
 }
 
+- (BOOL)canBecomeFirstResponder {
+    return YES;
+}
+
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    BOOL handled = NO;
+    for (UIPress *press in presses) {
+        if (press.key && [KeyboardInput sendKeyEvent:press.key down:YES]) handled = YES;
+    }
+    if (!handled) [super pressesBegan:presses withEvent:event];
+}
+
+- (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    BOOL handled = NO;
+    for (UIPress *press in presses) {
+        if (press.key && [KeyboardInput sendKeyEvent:press.key down:NO]) handled = YES;
+    }
+    if (!handled) [super pressesEnded:presses withEvent:event];
+}
+
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
     [self.navigationMenu viewWillTransitionToSize:CGRectMake(0, 0, size.width, size.height)];
@@ -656,6 +678,9 @@ void RLMLauncher_embedWinitController(void *rawController) {
             if (gesture != host.edgeGesture) gesture.enabled = NO;
         }
         rlmlHorizonControlsActive = YES;
+        // Receive hardware-keyboard events for gameplay. UIKit text fields take focus
+        // normally, so catalog/search and chat editing remain native.
+        [host becomeFirstResponder];
     };
     if (NSThread.isMainThread) embed();
     else dispatch_sync(dispatch_get_main_queue(), embed);

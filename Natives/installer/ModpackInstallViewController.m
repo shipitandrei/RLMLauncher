@@ -31,7 +31,9 @@
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
     self.searchController.searchResultsUpdater = self;
     self.searchController.obscuresBackgroundDuringPresentation = NO;
+    self.definesPresentationContext = YES;
     self.navigationItem.searchController = self.searchController;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
     self.modrinth = [ModrinthAPI new];
     self.filters = @{
         @"isModpack": @(YES),

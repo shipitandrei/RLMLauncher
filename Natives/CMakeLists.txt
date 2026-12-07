@@ -114,6 +114,7 @@ add_executable(RLMLauncher
   PLProfiles.m
   SceneDelegate.m
   SceneExternalDelegate.m
+  input/KeyboardInput.m
   ios_uikit_bridge.m
   utils.m
   resources/default.json
