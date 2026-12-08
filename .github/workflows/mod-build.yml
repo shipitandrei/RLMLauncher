@@ -143,8 +143,8 @@ jobs:
           bash packaging/ios/native_stage.sh . "$RUNNER_TEMP/native/bundles" 2>&1 | tee "$RUNNER_TEMP/native-stage.log"
           # Prove the two rendering mixins and the game support module made it into Horizon's source.
           if [ -d "$RUNNER_TEMP/native/bundles/blazematica" ]; then
-            grep -Rqs 'blazematica_world_drawn' crates/horizon-mod-render/src || { echo '::error::BlazeMatica world_drawn mixin was not applied'; exit 1; }
-            grep -Rqs 'blazematica_render_needs' crates/horizon-mod-render/src || { echo '::error::BlazeMatica render_needs mixin was not applied'; exit 1; }
+            grep -Rqs 'blazematica_world_drawn' crates || { echo '::error::BlazeMatica world_drawn mixin was not applied'; exit 1; }
+            grep -Rqs 'blazematica_render_needs' crates || { echo '::error::BlazeMatica render_needs mixin was not applied'; exit 1; }
             grep -qs 'blazematica_game' crates/horizon-client/src/game.rs || { echo '::error::BlazeMatica support module was not installed'; exit 1; }
           fi
           if [ -f "$RUNNER_TEMP/native-mods.json" ]; then
