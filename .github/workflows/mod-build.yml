@@ -32,6 +32,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      - name: Checkout RLMLauncher build scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Checkout Horizon source
         uses: actions/checkout@v4
         with:
