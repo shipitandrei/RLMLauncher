@@ -63,6 +63,7 @@ jobs:
         if: ${{ contains(inputs.mods, 'blazematica@') }}
         env:
           MODS: ${{ inputs.mods }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd HorizonPE-iOS
@@ -103,10 +104,15 @@ jobs:
           test -n "$mixins_rev"
           patch_hash=$(sha256sum tools/mixins/narrow-reference-rule.patch | cut -d' ' -f1)
           tag="mixins-tool-${mixins_rev:0:12}-${patch_hash:0:12}"
-          release="https://github.com/arismoko/horizon/releases/download/$tag"
-          curl -fsSL --retry 3 "$release/SHA256SUMS" -o "$RUNNER_TEMP/mixins-SHA256SUMS"
-          curl -fsSL --retry 3 "$release/horizon-mixins-x86_64-unknown-linux-gnu.tar.gz" \
-            -o "$RUNNER_TEMP/horizon-mixins.tar.gz"
+          echo "Pinned mixin tool: revision=$mixins_rev patch=$patch_hash release=$tag"
+          mkdir -p "$RUNNER_TEMP/mixins-download"
+          gh release download "$tag" --repo arismoko/horizon \
+            --pattern SHA256SUMS \
+            --pattern horizon-mixins-x86_64-unknown-linux-gnu.tar.gz \
+            --dir "$RUNNER_TEMP/mixins-download"
+          cp "$RUNNER_TEMP/mixins-download/SHA256SUMS" "$RUNNER_TEMP/mixins-SHA256SUMS"
+          cp "$RUNNER_TEMP/mixins-download/horizon-mixins-x86_64-unknown-linux-gnu.tar.gz" \
+            "$RUNNER_TEMP/horizon-mixins.tar.gz"
           grep 'horizon-mixins-x86_64-unknown-linux-gnu.tar.gz' "$RUNNER_TEMP/mixins-SHA256SUMS" \
             | (cd "$RUNNER_TEMP" && sha256sum -c -)
           mkdir -p "$RUNNER_TEMP/mixins-e59"
