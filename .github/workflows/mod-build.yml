@@ -112,11 +112,11 @@ jobs:
             --dir "$RUNNER_TEMP/mixins-download"
           cp "$RUNNER_TEMP/mixins-download/SHA256SUMS" "$RUNNER_TEMP/mixins-SHA256SUMS"
           cp "$RUNNER_TEMP/mixins-download/horizon-mixins-x86_64-unknown-linux-gnu.tar.gz" \
-            "$RUNNER_TEMP/horizon-mixins.tar.gz"
+            "$RUNNER_TEMP/horizon-mixins-x86_64-unknown-linux-gnu.tar.gz"
           grep 'horizon-mixins-x86_64-unknown-linux-gnu.tar.gz' "$RUNNER_TEMP/mixins-SHA256SUMS" \
             | (cd "$RUNNER_TEMP" && sha256sum -c -)
           mkdir -p "$RUNNER_TEMP/mixins-e59"
-          tar -xzf "$RUNNER_TEMP/horizon-mixins.tar.gz" -C "$RUNNER_TEMP/mixins-e59"
+          tar -xzf "$RUNNER_TEMP/horizon-mixins-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/mixins-e59"
           grep -Fx "rev = $mixins_rev" "$RUNNER_TEMP/mixins-e59/identity.txt"
           grep -Fx "patch = $patch_hash" "$RUNNER_TEMP/mixins-e59/identity.txt"
           grep -Fx 'target = x86_64-unknown-linux-gnu' "$RUNNER_TEMP/mixins-e59/identity.txt"
