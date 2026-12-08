@@ -27,8 +27,8 @@ concurrency:
 
 jobs:
   stage-native:
-    name: Stage legacy native mods
-    if: ${{ inputs.native_mods != '' }}
+    name: Stage native source mods
+    if: ${{ inputs.native_mods != '' || contains(inputs.mods, 'blazematica@') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -41,7 +41,8 @@ jobs:
           path: HorizonPE-iOS
           persist-credentials: false
 
-      - name: Fetch and validate native mods
+      - name: Fetch and validate legacy native mods
+        if: ${{ inputs.native_mods != '' }}
         env:
           MODS: ${{ inputs.native_mods }}
         run: |
@@ -53,20 +54,115 @@ jobs:
           python3 tools/ios_native_mods.py fetch "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/native" ${MODS//,/ }
           python3 tools/ios_native_mods.py info "$RUNNER_TEMP/native" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/native-mods.json"
 
+      - name: Fetch and translate catalog native mixins
+        if: ${{ contains(inputs.mods, 'blazematica@') }}
+        env:
+          MODS: ${{ inputs.mods }}
+        run: |
+          set -euo pipefail
+          cd HorizonPE-iOS
+          curl -fsSL --retry 3 https://horizon-rust.github.io/horizon-mods/index.json -o "$RUNNER_TEMP/catalog-index.json" \
+            || cp packaging/ios/registry/index.json "$RUNNER_TEMP/catalog-index.json"
+          mkdir -p "$RUNNER_TEMP/native/bundles"
+          python3 - "$RUNNER_TEMP/catalog-index.json" "$RUNNER_TEMP/native/bundles" "$MODS" <<'PYMOD'
+          import json, pathlib, sys
+          sys.path.insert(0, "tools")
+          import ios_native_sdk as sdk
+          index = pathlib.Path(sys.argv[1])
+          bundles = pathlib.Path(sys.argv[2])
+          requested = [item.strip() for item in sys.argv[3].split(",") if item.strip()]
+          staged = []
+          for item in requested:
+              mod_id, sep, version = item.partition("@")
+              if mod_id != "blazematica":
+                  continue
+              if not sep:
+                  raise SystemExit(f"{item}: expected id@version")
+              files = sdk.members(sdk.fetch(sdk.find(index, mod_id, version)))
+              files = sdk.patch_ios_compat(mod_id, files)
+              plan = sdk.plan(files, force=True)
+              if (plan["id"], plan["version"]) != (mod_id, version):
+                  raise SystemExit(f"{item}: package identity mismatch")
+              package = pathlib.Path(sys.argv[2]).parent / "packages" / mod_id
+              package.mkdir(parents=True, exist_ok=True)
+              for name, data in files.items():
+                  target = package / name
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(data)
+              staged.append({"id": mod_id, "version": version, "package": str(package)})
+          if not staged:
+              raise SystemExit("no supported catalog native mixin package was selected")
+          (bundles.parent / "hmod-staged.json").write_text(json.dumps(staged, indent=2) + "\n")
+          PYMOD
+          mixins_rev=$(sed -n 's/^pub const REV: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/horizon-mod-package/src/mixins_tool.rs)
+          test -n "$mixins_rev"
+          patch_hash=$(sha256sum tools/mixins/narrow-reference-rule.patch | cut -d' ' -f1)
+          tag="mixins-tool-${mixins_rev:0:12}-${patch_hash:0:12}"
+          release="https://github.com/arismoko/horizon/releases/download/$tag"
+          curl -fsSL --retry 3 "$release/SHA256SUMS" -o "$RUNNER_TEMP/mixins-SHA256SUMS"
+          curl -fsSL --retry 3 "$release/horizon-mixins-x86_64-unknown-linux-gnu.tar.gz" \
+            -o "$RUNNER_TEMP/horizon-mixins.tar.gz"
+          grep 'horizon-mixins-x86_64-unknown-linux-gnu.tar.gz' "$RUNNER_TEMP/mixins-SHA256SUMS" \
+            | (cd "$RUNNER_TEMP" && sha256sum -c -)
+          mkdir -p "$RUNNER_TEMP/mixins-e59"
+          tar -xzf "$RUNNER_TEMP/horizon-mixins.tar.gz" -C "$RUNNER_TEMP/mixins-e59"
+          grep -Fx "rev = $mixins_rev" "$RUNNER_TEMP/mixins-e59/identity.txt"
+          grep -Fx "patch = $patch_hash" "$RUNNER_TEMP/mixins-e59/identity.txt"
+          grep -Fx 'target = x86_64-unknown-linux-gnu' "$RUNNER_TEMP/mixins-e59/identity.txt"
+          test -x "$RUNNER_TEMP/mixins-e59/bin/horizon-mixins"
+          echo "NATIVE_MIXINS_ROOT=$RUNNER_TEMP/mixins-e59" >> "$GITHUB_ENV"
+          echo "NATIVE_MIXINS_REV=$mixins_rev" >> "$GITHUB_ENV"
+          python3 "${GITHUB_WORKSPACE}/scripts/stage_hmod_native.py" \
+            "$RUNNER_TEMP/native/packages/blazematica" \
+            "$RUNNER_TEMP/native/bundles/blazematica" \
+            --mixins-revision "$mixins_rev"
+
       - name: Install Rust
         run: |
           cd HorizonPE-iOS
           bash tools/ci/rustup_install.sh --profile minimal
 
       - name: Apply native mods to Horizon source
+        env:
+          MODS: ${{ inputs.mods }}
         run: |
           set -euo pipefail
           cd HorizonPE-iOS
+          mkdir -p "$RUNNER_TEMP/native/bundles" "$RUNNER_TEMP/staged"
           bash packaging/ios/native_stage.sh . "$RUNNER_TEMP/native/bundles" 2>&1 | tee "$RUNNER_TEMP/native-stage.log"
-          mkdir -p "$RUNNER_TEMP/staged"
-          cp "$RUNNER_TEMP/native-mods.json" "$RUNNER_TEMP/staged/native-mods.json"
+          # Prove the two rendering mixins and the game support module made it into Horizon's source.
+          if [ -d "$RUNNER_TEMP/native/bundles/blazematica" ]; then
+            grep -Rqs 'blazematica_world_drawn' crates/horizon-mod-render/src || { echo '::error::BlazeMatica world_drawn mixin was not applied'; exit 1; }
+            grep -Rqs 'blazematica_render_needs' crates/horizon-mod-render/src || { echo '::error::BlazeMatica render_needs mixin was not applied'; exit 1; }
+            grep -qs 'blazematica_game' crates/horizon-client/src/game.rs || { echo '::error::BlazeMatica support module was not installed'; exit 1; }
+          fi
+          if [ -f "$RUNNER_TEMP/native-mods.json" ]; then
+            cp "$RUNNER_TEMP/native-mods.json" "$RUNNER_TEMP/staged/native-mods.json"
+          else
+            printf '{"commit":"%s","mods":[]}\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/staged/native-mods.json"
+          fi
+          if [ -f "$RUNNER_TEMP/native/fetched.json" ]; then
+            python3 tools/ios_native_mods.py names "$RUNNER_TEMP/native" > "$RUNNER_TEMP/staged/names.txt"
+          else
+            : > "$RUNNER_TEMP/staged/names.txt"
+          fi
+          if [ -f "$RUNNER_TEMP/native/hmod-staged.json" ]; then
+            python3 - "$RUNNER_TEMP/native/hmod-staged.json" "$RUNNER_TEMP/staged/names.txt" "$RUNNER_TEMP/staged/native-mods.json" <<'PYMOD'
+          import json, pathlib, sys
+          staged = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          names = pathlib.Path(sys.argv[2])
+          existing = names.read_text().strip()
+          additions = [f"{m['id']} {m['version']}" for m in staged]
+          names.write_text(", ".join(x for x in (existing, *additions) if x) + "\n")
+          info = json.loads(pathlib.Path(sys.argv[3]).read_text())
+          known = {(m['id'], m['version']) for m in info.get('mods', [])}
+          for mod in staged:
+              if (mod['id'], mod['version']) not in known:
+                  info.setdefault('mods', []).append({"id": mod['id'], "version": mod['version']})
+          pathlib.Path(sys.argv[3]).write_text(json.dumps(info, indent=2) + "\n")
+          PYMOD
+          fi
           cp "$RUNNER_TEMP/native-stage.log" "$RUNNER_TEMP/staged/native-stage.log"
-          python3 tools/ios_native_mods.py names "$RUNNER_TEMP/native" > "$RUNNER_TEMP/staged/names.txt"
           tar --exclude=./.git --exclude=./target -czf "$RUNNER_TEMP/staged/staged-source.tar.gz" .
           ls -lh "$RUNNER_TEMP/staged"
 
@@ -162,14 +258,14 @@ jobs:
           persist-credentials: false
 
       - name: Restore staged native source
-        if: ${{ inputs.native_mods != '' }}
+        if: ${{ needs.stage-native.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: rlmlauncher-staged-native-source
           path: ${{ runner.temp }}/staged
 
       - name: Apply staged native source
-        if: ${{ inputs.native_mods != '' }}
+        if: ${{ needs.stage-native.result == 'success' }}
         run: |
           set -euo pipefail
           cd "$HORIZON_DIR"
