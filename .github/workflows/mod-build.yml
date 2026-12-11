@@ -7,13 +7,14 @@ on:
       mods:
         description: "Catalog mods as id@version, comma-separated"
         type: string
-        required: true
+        required: false
+        default: ""
       key:
         description: "24-character build key used by the mod-build service"
         type: string
         required: true
       native_mods:
-        description: "Optional legacy native/mixin mod IDs, comma-separated"
+        description: "Optional older-format native/mixin mods as id@version, comma-separated"
         type: string
         required: false
         default: ""
@@ -128,53 +129,189 @@ jobs:
             "$RUNNER_TEMP/native/bundles/blazematica" \
             --mixins-revision "$mixins_rev"
 
+      - name: Install pinned horizon-mixins tool for older-format patch builds
+        if: ${{ inputs.native_mods != '' && !contains(inputs.mods, 'blazematica@') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd HorizonPE-iOS
+          mixins_rev=$(sed -n 's/^MIXINS_REV=\([0-9a-f]\{40\}\)$/\1/p' packaging/android/native_build.sh)
+          test -n "$mixins_rev"
+          patch_hash=$(sha256sum tools/mixins/narrow-reference-rule.patch | cut -d' ' -f1)
+          tag="mixins-tool-${mixins_rev:0:12}-${patch_hash:0:12}"
+          mkdir -p "$RUNNER_TEMP/mixins-download"
+          gh release download "$tag" --repo arismoko/horizon \
+            --pattern SHA256SUMS \
+            --pattern horizon-mixins-x86_64-unknown-linux-gnu.tar.gz \
+            --dir "$RUNNER_TEMP/mixins-download"
+          cp "$RUNNER_TEMP/mixins-download/SHA256SUMS" "$RUNNER_TEMP/mixins-SHA256SUMS"
+          cp "$RUNNER_TEMP/mixins-download/horizon-mixins-x86_64-unknown-linux-gnu.tar.gz" \
+            "$RUNNER_TEMP/horizon-mixins-x86_64-unknown-linux-gnu.tar.gz"
+          grep 'horizon-mixins-x86_64-unknown-linux-gnu.tar.gz' "$RUNNER_TEMP/mixins-SHA256SUMS" \
+            | (cd "$RUNNER_TEMP" && sha256sum -c -)
+          mkdir -p "$RUNNER_TEMP/mixins-e59"
+          tar -xzf "$RUNNER_TEMP/horizon-mixins-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/mixins-e59"
+          grep -Fx "rev = $mixins_rev" "$RUNNER_TEMP/mixins-e59/identity.txt"
+          grep -Fx "patch = $patch_hash" "$RUNNER_TEMP/mixins-e59/identity.txt"
+          grep -Fx 'target = x86_64-unknown-linux-gnu' "$RUNNER_TEMP/mixins-e59/identity.txt"
+          test -x "$RUNNER_TEMP/mixins-e59/bin/horizon-mixins"
+          echo "NATIVE_MIXINS_ROOT=$RUNNER_TEMP/mixins-e59" >> "$GITHUB_ENV"
+          echo "NATIVE_MIXINS_REV=$mixins_rev" >> "$GITHUB_ENV"
+
       - name: Install Rust
         run: |
           cd HorizonPE-iOS
           bash tools/ci/rustup_install.sh --profile minimal
 
-      - name: Apply native mods to Horizon source
+      - name: Compute exact older-format base cache key
+        if: ${{ inputs.native_mods != '' && !contains(inputs.mods, 'blazematica@') }}
+        id: older-base-key
+        env:
+          NATIVE_MODS: ${{ inputs.native_mods }}
+        run: |
+          set -euo pipefail
+          bundle_hash=$(find "$RUNNER_TEMP/native/bundles" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+          mod_hash=$(printf '%s' "$NATIVE_MODS" | sha256sum | cut -c1-16)
+          echo "key=${mod_hash}-${bundle_hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore prepared older-format base cache
+        if: ${{ inputs.native_mods != '' && !contains(inputs.mods, 'blazematica@') }}
+        id: older-base-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/older-base-cache
+            ${{ runner.temp }}/older-data
+            ${{ runner.temp }}/older-tools
+          key: ${{ runner.os }}-older-base-${{ github.sha }}-${{ hashFiles('HorizonPE-iOS/Cargo.lock', 'HorizonPE-iOS/crates/horizon-mod-api-gen/**', 'HorizonPE-iOS/tools/older_mod_*.py', 'HorizonPE-iOS/tools/ios_native_mods.py', 'HorizonPE-iOS/packaging/android/native_mod_adapt.py', 'HorizonPE-iOS/packaging/ios/native_stage_cfg.py', 'HorizonPE-iOS/packaging/android/native_build.sh') }}-${{ steps.older-base-key.outputs.key }}
+
+      - name: Prepare fast legacy patch build or fall back to full game rebuild
         env:
           MODS: ${{ inputs.mods }}
+          NATIVE_MODS: ${{ inputs.native_mods }}
         run: |
           set -euo pipefail
           cd HorizonPE-iOS
-          mkdir -p "$RUNNER_TEMP/native/bundles" "$RUNNER_TEMP/staged"
-          bash packaging/ios/native_stage.sh . "$RUNNER_TEMP/native/bundles" 2>&1 | tee "$RUNNER_TEMP/native-stage.log"
-          # Prove the two rendering mixins and the game support module made it into Horizon's source.
-          if [ -d "$RUNNER_TEMP/native/bundles/blazematica" ]; then
-            grep -Rqs 'blazematica_world_drawn' crates || { echo '::error::BlazeMatica world_drawn mixin was not applied'; exit 1; }
-            grep -Rqs 'blazematica_render_needs' crates || { echo '::error::BlazeMatica render_needs mixin was not applied'; exit 1; }
-            grep -qs 'blazematica_game' crates/horizon-client/src/game.rs || { echo '::error::BlazeMatica support module was not installed'; exit 1; }
-          fi
-          if [ -f "$RUNNER_TEMP/native-mods.json" ]; then
-            cp "$RUNNER_TEMP/native-mods.json" "$RUNNER_TEMP/staged/native-mods.json"
+          mkdir -p "$RUNNER_TEMP/staged"
+          if [ -n "$NATIVE_MODS" ] && [[ "$MODS" != *blazematica@* ]]; then
+            BASE_CACHE="$RUNNER_TEMP/older-base-cache"
+            BASE="$RUNNER_TEMP/older-base"
+            DATA="$RUNNER_TEMP/older-data"
+            PATCH="$RUNNER_TEMP/older-patch"
+            TOOLS="$RUNNER_TEMP/older-tools"
+            fast_ok=0
+
+            # The cached base is keyed by the exact Horizon commit, source/tool inputs and mod set.
+            # It is immutable during a build: each request gets a fresh working copy before wiring.
+            if [ ! -f "$BASE_CACHE/.older-base-ready" ] || \
+               [ ! -s "$BASE_CACHE/functions.json" ] || \
+               [ ! -s "$DATA/native-hooks.json" ] || [ ! -d "$DATA/source" ] || \
+               [ ! -x "$TOOLS/horizon-materialize" ] || [ ! -x "$TOOLS/horizon-stage" ] || \
+               [ ! -x "$TOOLS/horizon-pe-patch" ] || [ ! -x "$TOOLS/horizon-pe-widen" ]; then
+              rm -rf "$BASE_CACHE" "$DATA" "$TOOLS"
+              mkdir -p "$TOOLS"
+              if rustup component add rust-src && \
+                 cargo build --release --locked -p horizon-mod-api-gen \
+                   --bin horizon-materialize --bin horizon-stage \
+                   --bin horizon-pe-patch --bin horizon-pe-widen && \
+                 test -x target/release/horizon-materialize && \
+                 test -x target/release/horizon-stage && \
+                 test -x target/release/horizon-pe-patch && \
+                 test -x target/release/horizon-pe-widen; then
+                cp target/release/horizon-materialize "$TOOLS/"
+                cp target/release/horizon-stage "$TOOLS/"
+                cp target/release/horizon-pe-patch "$TOOLS/"
+                cp target/release/horizon-pe-widen "$TOOLS/"
+                if python3 tools/older_mod_base.py "$PWD" "$BASE_CACHE" \
+                     "$RUNNER_TEMP/native/bundles" "$TOOLS" "$DATA" \
+                     > "$RUNNER_TEMP/older-base.log" 2>&1; then
+                  touch "$BASE_CACHE/.older-base-ready"
+                else
+                  echo "::warning::Prepared base creation failed; the full rebuild fallback will be used"
+                fi
+              else
+                echo "::warning::Fast-path tools failed to compile; the full rebuild fallback will be used"
+              fi
+            else
+              echo "::notice::Reusing the cached prepared base for this exact Horizon revision and mod set."
+            fi
+
+            if [ -f "$BASE_CACHE/.older-base-ready" ] && [ -s "$BASE_CACHE/functions.json" ] && \
+               [ -s "$DATA/native-hooks.json" ] && [ -d "$DATA/source" ] && \
+               [ -x "$TOOLS/horizon-pe-patch" ]; then
+              rm -rf "$BASE" "$PATCH"
+              cp -a "$BASE_CACHE" "$BASE"
+              mapfile -t bundle_dirs < <(find "$RUNNER_TEMP/native/bundles" -mindepth 1 -maxdepth 1 -type d | sort)
+              if [ "${#bundle_dirs[@]}" -gt 0 ] && \
+                 "$TOOLS/horizon-pe-patch" "$DATA/source" "$BASE" "$PATCH" \
+                   --hooks "$DATA/native-hooks.json" "${bundle_dirs[@]}" \
+                   > "$RUNNER_TEMP/older-patch.log" 2>&1; then
+                has_mixins=$(python3 -c 'import json,sys; print("yes" if json.load(open(sys.argv[1]))["mixins"] else "no")' "$PATCH/plan.json")
+                patch_applied=1
+                if [ "$has_mixins" = yes ]; then
+                  if ! "$NATIVE_MIXINS_ROOT/bin/horizon-mixins" apply \
+                       --workspace "$PATCH/patch-workspace" --mods "$PATCH/patch-mods" \
+                       --out "$PATCH/patch-applied" > "$RUNNER_TEMP/older-mixins.log" 2>&1; then
+                    patch_applied=0
+                    echo "::warning::horizon-mixins refused the fast patch set; using the full rebuild fallback"
+                  fi
+                fi
+                if [ "$patch_applied" = 1 ] && \
+                   python3 tools/older_mod_wire.py "$BASE" "$PATCH" crates/horizon-ios-game audio,amethyst-host,horizon-extras \
+                     > "$RUNNER_TEMP/older-wire.log" 2>&1; then
+                  fast_ok=1
+                else
+                  echo "::warning::The fast patch set could not be wired into the iOS host; using the full rebuild fallback"
+                fi
+              else
+                echo "::warning::The patch generator refused the selected mods; using the full rebuild fallback"
+              fi
+            fi
+
+            if [ "$fast_ok" = 1 ]; then
+              cp "$RUNNER_TEMP/native-mods.json" "$RUNNER_TEMP/staged/native-mods.json"
+              python3 tools/ios_native_mods.py names "$RUNNER_TEMP/native" > "$RUNNER_TEMP/staged/names.txt"
+              for log in older-base older-patch older-mixins older-wire; do
+                [ ! -f "$RUNNER_TEMP/$log.log" ] || cat "$RUNNER_TEMP/$log.log" >> "$RUNNER_TEMP/staged/native-stage.log"
+              done
+              tar --exclude=./.git --exclude=./target -czf "$RUNNER_TEMP/staged/staged-source.tar.gz" \
+                -C "$BASE" .
+              echo "fast-patch" > "$RUNNER_TEMP/staged/route.txt"
+              echo "::notice::Older-format mods use selective function replacement; the base game will not be rebuilt from scratch."
+            else
+              echo "::notice::Using full-game source rebuild fallback for the selected older-format mods."
+              bash packaging/ios/native_stage.sh . "$RUNNER_TEMP/native/bundles" \
+                2>&1 | tee "$RUNNER_TEMP/native-stage.log"
+              cp "$RUNNER_TEMP/native-mods.json" "$RUNNER_TEMP/staged/native-mods.json"
+              python3 tools/ios_native_mods.py names "$RUNNER_TEMP/native" > "$RUNNER_TEMP/staged/names.txt"
+              cp "$RUNNER_TEMP/native-stage.log" "$RUNNER_TEMP/staged/native-stage.log"
+              tar --exclude=./.git --exclude=./target -czf "$RUNNER_TEMP/staged/staged-source.tar.gz" .
+              echo "full-rebuild" > "$RUNNER_TEMP/staged/route.txt"
+            fi
           else
-            printf '{"commit":"%s","mods":[]}\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/staged/native-mods.json"
+            # Catalog mixins such as BlazeMatica retain the established full-source staging path.
+            bash packaging/ios/native_stage.sh . "$RUNNER_TEMP/native/bundles" \
+              2>&1 | tee "$RUNNER_TEMP/native-stage.log"
+            if [ -d "$RUNNER_TEMP/native/bundles/blazematica" ]; then
+              grep -Rqs 'blazematica_world_drawn' crates || { echo '::error::BlazeMatica world_drawn mixin was not applied'; exit 1; }
+              grep -Rqs 'blazematica_render_needs' crates || { echo '::error::BlazeMatica render_needs mixin was not applied'; exit 1; }
+              grep -qs 'blazematica_game' crates/horizon-client/src/game.rs || { echo '::error::BlazeMatica support module was not installed'; exit 1; }
+            fi
+            if [ -f "$RUNNER_TEMP/native-mods.json" ]; then
+              cp "$RUNNER_TEMP/native-mods.json" "$RUNNER_TEMP/staged/native-mods.json"
+            else
+              printf '{"commit":"%s","mods":[]}\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/staged/native-mods.json"
+            fi
+            if [ -f "$RUNNER_TEMP/native/fetched.json" ]; then
+              python3 tools/ios_native_mods.py names "$RUNNER_TEMP/native" > "$RUNNER_TEMP/staged/names.txt"
+            else
+              : > "$RUNNER_TEMP/staged/names.txt"
+            fi
+            cp "$RUNNER_TEMP/native-stage.log" "$RUNNER_TEMP/staged/native-stage.log"
+            tar --exclude=./.git --exclude=./target -czf "$RUNNER_TEMP/staged/staged-source.tar.gz" .
+            echo "full-rebuild" > "$RUNNER_TEMP/staged/route.txt"
           fi
-          if [ -f "$RUNNER_TEMP/native/fetched.json" ]; then
-            python3 tools/ios_native_mods.py names "$RUNNER_TEMP/native" > "$RUNNER_TEMP/staged/names.txt"
-          else
-            : > "$RUNNER_TEMP/staged/names.txt"
-          fi
-          if [ -f "$RUNNER_TEMP/native/hmod-staged.json" ]; then
-            python3 - "$RUNNER_TEMP/native/hmod-staged.json" "$RUNNER_TEMP/staged/names.txt" "$RUNNER_TEMP/staged/native-mods.json" <<'PYMOD'
-          import json, pathlib, sys
-          staged = json.loads(pathlib.Path(sys.argv[1]).read_text())
-          names = pathlib.Path(sys.argv[2])
-          existing = names.read_text().strip()
-          additions = [f"{m['id']} {m['version']}" for m in staged]
-          names.write_text(", ".join(x for x in (existing, *additions) if x) + "\n")
-          info = json.loads(pathlib.Path(sys.argv[3]).read_text())
-          known = {(m['id'], m['version']) for m in info.get('mods', [])}
-          for mod in staged:
-              if (mod['id'], mod['version']) not in known:
-                  info.setdefault('mods', []).append({"id": mod['id'], "version": mod['version']})
-          pathlib.Path(sys.argv[3]).write_text(json.dumps(info, indent=2) + "\n")
-          PYMOD
-          fi
-          cp "$RUNNER_TEMP/native-stage.log" "$RUNNER_TEMP/staged/native-stage.log"
-          tar --exclude=./.git --exclude=./target -czf "$RUNNER_TEMP/staged/staged-source.tar.gz" .
           ls -lh "$RUNNER_TEMP/staged"
 
       - uses: actions/upload-artifact@v4
@@ -193,6 +330,10 @@ jobs:
             ${{ runner.temp }}/native-stage.log
             ${{ runner.temp }}/native-mods.json
             ${{ runner.temp }}/index.json
+            ${{ runner.temp }}/older-base.log
+            ${{ runner.temp }}/older-patch.log
+            ${{ runner.temp }}/older-mixins.log
+            ${{ runner.temp }}/older-wire.log
           retention-days: 7
           if-no-files-found: ignore
 
@@ -297,6 +438,7 @@ jobs:
           cargo --version
 
       - name: Add and validate catalog mods
+        if: ${{ inputs.mods != '' }}
         env:
           MODS: ${{ inputs.mods }}
         run: |
@@ -312,6 +454,12 @@ jobs:
             | tee "$RUNNER_TEMP/catalog-mods.json"
           test -s "$RUNNER_TEMP/catalog-mods.json"
           test -d "$RUNNER_TEMP/catalog/horizon-native-mods"
+
+      - name: Prepare an empty catalog manifest for legacy-only builds
+        if: ${{ inputs.mods == '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/catalog"
+          printf '{"mods":[]}\n' > "$RUNNER_TEMP/catalog-mods.json"
 
       - name: Compile Horizon as the Amethyst-hosted static library
         env:
@@ -343,6 +491,7 @@ jobs:
         env:
           KEY: ${{ inputs.key }}
           MODS: ${{ inputs.mods }}
+          NATIVE_MODS: ${{ inputs.native_mods }}
         run: |
           set -euo pipefail
           ipa=$(cat "$RUNNER_TEMP/ipa-path.txt")
@@ -367,7 +516,7 @@ jobs:
           export HORIZON_COMMIT="$(git -C "$HORIZON_DIR" rev-parse HEAD)"
           export BUILD_KEY="$KEY"
           export CATALOG_MODS="$MODS"
-          export NATIVE_MODS="$(cat "$RUNNER_TEMP/staged/names.txt" 2>/dev/null || true)"
+          export NATIVE_MODS="${{ inputs.native_mods }}"
           python3 - "$app/mod-build-manifest.json" "$bundle_id" <<'PY'
           import datetime, json, os, pathlib, sys
           manifest = {
@@ -378,9 +527,9 @@ jobs:
               "rlmlauncher_commit": os.environ["RLMLAUNCHER_COMMIT"],
               "horizon_repository": "shipitandrei/Horizon-RLM",
               "horizon_commit": os.environ["HORIZON_COMMIT"],
-              "horizon_branch": "integration/amethyst-hosted-ios",
+              "horizon_branch": "debug/force-build-user-mods-20261207",
               "catalog_mods": sorted(filter(None, os.environ["CATALOG_MODS"].split(","))),
-              "native_mods": sorted(filter(None, os.environ["NATIVE_MODS"].split())),
+              "native_mods": sorted(filter(None, os.environ["NATIVE_MODS"].split(","))),
               "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
           }
           pathlib.Path(sys.argv[1]).write_text(json.dumps(manifest, indent=2) + "\n")
@@ -390,19 +539,35 @@ jobs:
           if [ -f "$RUNNER_TEMP/native-mods.json" ]; then
             cp "$RUNNER_TEMP/native-mods.json" "$app/native-mods.json"
           fi
-          cp -R "$RUNNER_TEMP/catalog/horizon-native-mods" "$app/horizon-native-mods"
+          if [ -d "$RUNNER_TEMP/catalog/horizon-native-mods" ]; then
+            cp -R "$RUNNER_TEMP/catalog/horizon-native-mods" "$app/horizon-native-mods"
+          else
+            mkdir -p "$app/horizon-native-mods"
+          fi
           cp "$RUNNER_TEMP/catalog-mods.json" "$app/catalog-mods.json"
 
           test -s "$app/catalog-mods.json"
           test -d "$app/horizon-native-mods"
-          if [ -n "${{ inputs.native_mods }}" ]; then test -s "$app/native-mods.json"; fi
+          if [ -n "$NATIVE_MODS" ]; then
+            test -s "$app/native-mods.json"
+            python3 - "$app/native-mods.json" "$NATIVE_MODS" <<'PY'
+          import json, pathlib, sys
+          info = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          actual = {f"{m['id']}@{m['version']}" for m in info.get('mods', [])}
+          expected = set(filter(None, sys.argv[2].split(',')))
+          missing = sorted(expected - actual)
+          if missing:
+              raise SystemExit(f"older-format mods missing from the staged app manifest: {', '.join(missing)}")
+          print(f"Verified all {len(expected)} requested older-format package(s) in native-mods.json")
+          PY
+          fi
           python3 - "$app" "$RUNNER_TEMP/catalog-mods.json" <<'PY'
           import json, pathlib, sys
           app = pathlib.Path(sys.argv[1])
           report = json.loads(pathlib.Path(sys.argv[2]).read_text())
           mods = report.get("mods", report if isinstance(report, list) else [])
-          if not mods:
-              raise SystemExit("catalog build report contains no mods")
+          if not isinstance(mods, list):
+              raise SystemExit("catalog build report has no mods list")
           for mod in mods:
               mod_id = mod.get("id")
               if not mod_id or not (app / "horizon-native-mods" / mod_id).is_dir():
