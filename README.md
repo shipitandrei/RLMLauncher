@@ -118,7 +118,7 @@ RLMLauncher builds on work from other open-source projects. Thanks to the people
 
 The RLMLauncher code in this repository is licensed under **GPL-3.0-only (GNU General Public License, version 3)**. See [LICENSE](LICENSE). Horizon-RLM has its own MIT license. Third-party components keep their own licences and notices; check the relevant files in their respective repositories before redistributing them.
 
-App icon by @BlumanGoesRouge786, licensed under CC-BY-4.0.
+App icon by BlumanGoesRouge786, licensed under CC-BY-4.0.
 Converted to an Apple .icon bundle from icon.png (scaled and framed).
 
 Minecraft is a trademark of its respective owner. RLMLauncher is an independent project and is not affiliated with or endorsed by Mojang or Microsoft. Mojang don’t sue me please
