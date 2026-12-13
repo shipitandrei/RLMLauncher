@@ -284,3 +284,20 @@ JITFlags DeviceGetJITFlags(BOOL refresh) {
 BOOL DeviceHasJITFlags(JITFlags flags) {
     return (DeviceGetJITFlags(NO) & flags) == flags;
 }
+
+// Icon-derived palette. Each color has a light and dark variant so the same role
+// survives both appearances.
+static UIColor *RLMPaletteColor(uint32_t light, uint32_t dark) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        uint32_t value = traits.userInterfaceStyle == UIUserInterfaceStyleDark ? dark : light;
+        return [UIColor colorWithRed:((value >> 16) & 0xFF) / 255.0
+                               green:((value >> 8) & 0xFF) / 255.0
+                                blue:(value & 0xFF) / 255.0
+                               alpha:1.0];
+    }];
+}
+
+@implementation UIColor (RLMAccent)
++ (UIColor *)rlm_periwinkle { return RLMPaletteColor(0x7E7EDB, 0xA5A5F0); }
++ (UIColor *)rlm_coral { return RLMPaletteColor(0xC84534, 0xD9543E); }
+@end

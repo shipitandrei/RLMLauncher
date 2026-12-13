@@ -5,6 +5,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// RLMLauncher palette sampled from the app icon. Periwinkle is the general tint;
+// coral is reserved for the primary Play action.
+@interface UIColor (RLMAccent)
++ (UIColor *)rlm_periwinkle;
++ (UIColor *)rlm_coral;
+@end
+
 // UTF-16 code unit retained by the UIKit text-input bridge.
 typedef uint16_t jchar;
 
