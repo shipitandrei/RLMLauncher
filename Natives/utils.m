@@ -7,6 +7,7 @@
 #include <dirent.h>
 
 #include "utils.h"
+#import "ios_uikit_bridge.h"
 
 // Shared state retained by the Amethyst UIKit host.
 BOOL canAppendToLog = NO;
@@ -283,6 +284,38 @@ JITFlags DeviceGetJITFlags(BOOL refresh) {
 }
 BOOL DeviceHasJITFlags(JITFlags flags) {
     return (DeviceGetJITFlags(NO) & flags) == flags;
+}
+
+// The legacy keyboard bridge is gone from the engine; route it into Horizon's
+// existing GLFW-compatible key and text input so hosted controls keep working.
+BOOL CallbackBridge_nativeSendChar(jchar codepoint) {
+    if (codepoint >= 0xD800 && codepoint <= 0xDFFF) return NO; // lone UTF-16 surrogate
+    char utf8[4];
+    size_t length = 0;
+    if (codepoint < 0x80) {
+        utf8[length++] = (char)codepoint;
+    } else if (codepoint < 0x800) {
+        utf8[length++] = (char)(0xC0 | (codepoint >> 6));
+        utf8[length++] = (char)(0x80 | (codepoint & 0x3F));
+    } else {
+        utf8[length++] = (char)(0xE0 | (codepoint >> 12));
+        utf8[length++] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
+        utf8[length++] = (char)(0x80 | (codepoint & 0x3F));
+    }
+    utf8[length] = '\0';
+    horizon_control_text(utf8);
+    return YES;
+}
+
+BOOL CallbackBridge_nativeSendCharMods(jchar codepoint, int mods) {
+    (void)mods; // Horizon's text path carries no modifier state.
+    return CallbackBridge_nativeSendChar(codepoint);
+}
+
+void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
+    (void)scancode;
+    (void)mods;
+    horizon_control_key(key, action != 0);
 }
 
 // Icon-derived palette. Each color has a light and dark variant so the same role
