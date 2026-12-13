@@ -79,7 +79,7 @@
                   return UIApplication.sharedApplication.supportsAlternateIcons;
               },
               @"action": ^void(NSString *iconName) {
-                  if ([iconName isEqualToString:@"AppIcon-Light"]) {
+                  if ([iconName isEqualToString:@"AppIcon"]) {
                       iconName = nil;
                   }
                   [UIApplication.sharedApplication setAlternateIconName:iconName completionHandler:^(NSError * _Nullable error) {
@@ -89,7 +89,7 @@
                   }];
               },
               @"pickKeys": @[
-                  @"AppIcon-Light",
+                  @"AppIcon",
               ],
               @"pickList": @[
                   localize(@"preference.title.appicon-default", nil)
