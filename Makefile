@@ -265,7 +265,7 @@ assets:
 	echo '[RLMLauncher v$(VERSION)] assets - start'
 	if [ '$(IOS)' = '0' ] && [ '$(DETECTPLAT)' = 'Darwin' ]; then \
 		mkdir -p $(WORKINGDIR)/RLMLauncher.app/Base.lproj; \
-		xcrun actool $(SOURCEDIR)/Natives/Assets.xcassets \
+		xcrun actool $(SOURCEDIR)/Natives/Assets.xcassets $(SOURCEDIR)/Natives/AppIcon-Light.icon \
 			--compile $(SOURCEDIR)/Natives/resources \
 			--platform iphoneos \
 			--minimum-deployment-target 14.0 \
