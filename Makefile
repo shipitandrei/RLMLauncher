@@ -265,11 +265,11 @@ assets:
 	echo '[RLMLauncher v$(VERSION)] assets - start'
 	if [ '$(IOS)' = '0' ] && [ '$(DETECTPLAT)' = 'Darwin' ]; then \
 		mkdir -p $(WORKINGDIR)/RLMLauncher.app/Base.lproj; \
-		xcrun actool $(SOURCEDIR)/Natives/Assets.xcassets $(SOURCEDIR)/Natives/AppIcon-Light.icon \
+		xcrun actool $(SOURCEDIR)/Natives/Assets.xcassets $(SOURCEDIR)/Natives/AppIcon.icon \
 			--compile $(SOURCEDIR)/Natives/resources \
 			--platform iphoneos \
 			--minimum-deployment-target 14.0 \
-			--app-icon AppIcon-Light \
+			--app-icon AppIcon \
 			--output-partial-info-plist /dev/null || exit 1; \
 	else \
 		echo 'Due to the required tools not being available, you cannot compile the extras for RLMLauncher with an iOS device.'; \

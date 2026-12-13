@@ -18,6 +18,7 @@
 		78F6C43A2DDC419E00F91915 /* entitlements.codesign.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = entitlements.codesign.xml; sourceTree = "<group>"; };
 		78F6C43B2DDC419E00F91915 /* entitlements.sideload.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = entitlements.sideload.xml; sourceTree = "<group>"; };
 		78F6C43C2DDC419E00F91915 /* entitlements.trollstore.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = entitlements.trollstore.xml; sourceTree = "<group>"; };
+		78F6C43D2DDC419E00F91915 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Natives/AppIcon.icon"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -30,6 +31,7 @@
 				054957D22986E91000EFD4CE /* crowdin.yml */,
 				054957D42986E91000EFD4CE /* LICENSE */,
 				054957CB2986E91000EFD4CE /* Makefile */,
+				78F6C43D2DDC419E00F91915 /* AppIcon.icon */,
 				78F6C43A2DDC419E00F91915 /* entitlements.codesign.xml */,
 				78F6C43B2DDC419E00F91915 /* entitlements.sideload.xml */,
 				78F6C43C2DDC419E00F91915 /* entitlements.trollstore.xml */,
