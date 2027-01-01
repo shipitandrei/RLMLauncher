@@ -93,7 +93,7 @@ jobs:
     name: Build and package RLMLauncher
     needs: stage-native
     if: ${{ !cancelled() && (needs.stage-native.result == 'success' || needs.stage-native.result == 'skipped') }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 240
     env:
       HORIZON_DIR: ${{ github.workspace }}/HorizonPE-iOS
